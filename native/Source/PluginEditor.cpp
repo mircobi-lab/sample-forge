@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 
+#include "MBStudioAccess.h"
 namespace ui = mbstudio::ui;
 namespace C = mbstudio::ui::colours;
 
@@ -324,6 +325,10 @@ SampleForgeEditor::SampleForgeEditor (SampleForgeProcessor& p) : AudioProcessorE
         for (auto& s : juce::StringArray::fromTokens (f, ";", "")) files.add (juce::File (s));
         juce::MessageManager::callAsync ([this, files] { proc.loadFiles (files); });
     }
+
+    // regole Apple: VoiceOver e Tab su tutti i controlli, menu standard nell'app Standalone del Mac
+    mbstudio::ui::makeAccessible (*this);
+    mbstudio::ui::installStandaloneMenu ("https://github.com/mircobi-lab/sample-forge#readme");
 }
 
 SampleForgeEditor::~SampleForgeEditor()

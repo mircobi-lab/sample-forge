@@ -30,6 +30,13 @@ namespace
         juce::Font f = tf != nullptr ? juce::Font (juce::FontOptions (tf).withHeight (h)) : juce::Font (juce::FontOptions (h));
         return f.withExtraKerningFactor (kerning);
     }
+    // Anello di fuoco da tastiera: bordo LED blu da 2 px (regole Apple: chi usa il Tab deve vedere dove si trova).
+    void paintFocusRing (juce::Graphics& g, juce::Rectangle<float> r, float radius)
+    {
+        g.setColour (colours::ledBlue.withAlpha (.35f)); g.drawRoundedRectangle (r.reduced (.5f), radius + 1.f, 3.f);
+        g.setColour (colours::ledBlue);                  g.drawRoundedRectangle (r.reduced (1.f), radius, 2.f);
+    }
+    bool showsFocus (const juce::Component& c) { return c.hasKeyboardFocus (false) && c.isShowing(); }
     juce::Colour ledColourOf (const juce::Component& c, juce::Colour fallback)
     {
         const auto v = c.getProperties()["ledColour"];
@@ -37,10 +44,13 @@ namespace
     }
 }
 
-juce::Font Fonts::display (float h) { return make ("BebasNeueRegular_ttf", h, .04f); }
-juce::Font Fonts::label (float h)   { return make ("AntonioLight_ttf", h, .05f); }
-juce::Font Fonts::thin (float h)    { return make ("AntonioThin_ttf", h, .02f); }
-juce::Font Fonts::bold (float h)    { return make ("AntonioBold_ttf", h, .02f); }
+// Altezze minime: sul Mac il testo non scende sotto i 10 pt (regole Apple, Accessibility). In JUCE l'altezza del font
+// è ascendente + discendente, quindi 10 pt valgono 12 per Bebas Neue (1,20 em) e 13 per Antonio (1,29 em).
+constexpr float minDisplay = 12.f, minAntonio = 13.f;
+juce::Font Fonts::display (float h) { return make ("BebasNeueRegular_ttf", juce::jmax (minDisplay, h), .04f); }
+juce::Font Fonts::label (float h)   { return make ("AntonioLight_ttf", juce::jmax (minAntonio, h), .05f); }
+juce::Font Fonts::thin (float h)    { return make ("AntonioThin_ttf", juce::jmax (minAntonio, h), .02f); }
+juce::Font Fonts::bold (float h)    { return make ("AntonioBold_ttf", juce::jmax (minAntonio, h), .02f); }
 
 //==============================================================================
 void paintChassis (juce::Graphics& g, juce::Rectangle<int> area)
@@ -64,6 +74,7 @@ void paintRecess (juce::Graphics& g, juce::Rectangle<float> r, float radius)
     g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (.75f), r.getX(), r.getY(), juce::Colours::transparentBlack, r.getX(), r.getY() + sh, false));
     g.fillRect (r.withHeight (sh));
     g.setColour (colours::recessEdge); g.fillRect (r.getX() + radius, r.getBottom() - 1.f, r.getWidth() - 2 * radius, 1.f);
+    if (systemIncreasesContrast()) { g.setColour (colours::tick.withAlpha (.55f)); g.drawRoundedRectangle (r.reduced (.5f), radius, 1.f); }
 }
 
 void paintEngravedLine (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b)
@@ -237,6 +248,8 @@ void HardwareLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button&
     g.setColour (juce::Colours::black); g.drawRoundedRectangle (r, rad, 1.f);
     if (! down) { g.setColour (keyEdge.withAlpha (.9f)); g.fillRect (r.getX() + rad, r.getY() + 1.f, r.getWidth() - 2 * rad, 1.f); }
     if (! b.isEnabled()) { g.setColour (juce::Colours::black.withAlpha (.45f)); g.fillRoundedRectangle (r, rad); }
+    if (systemIncreasesContrast()) { g.setColour (tick.withAlpha (.6f)); g.drawRoundedRectangle (r, rad, 1.f); }
+    if (showsFocus (b)) paintFocusRing (g, b.getLocalBounds().toFloat(), rad + 1.f);
     // LED per interruttori (o se richiesto)
     if (b.getClickingTogglesState() || (bool) b.getProperties()["led"])
     {
@@ -256,14 +269,15 @@ void HardwareLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b
     g.drawFittedText (b.getButtonText().toUpperCase(), r.toNearestInt(), juce::Justification::centred, 1, .7f);
 }
 
-juce::Font HardwareLookAndFeel::getTextButtonFont (juce::TextButton&, int h) { return Fonts::display (juce::jlimit (11.f, 18.f, (float) h * .58f)); }
+juce::Font HardwareLookAndFeel::getTextButtonFont (juce::TextButton&, int h) { return Fonts::display (juce::jlimit (12.f, 18.f, (float) h * .58f)); }
 
 void HardwareLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool, bool)
 {
     const float h = (float) b.getHeight(), lr = juce::jlimit (2.5f, 4.f, h * .16f);
     paintLed (g, { lr + 4.f, h * .5f }, lr, ledColourOf (b, colours::ledGreen), b.getToggleState() ? 1.f : 0.f);
-    paintPrinted (g, b.getLocalBounds().toFloat().withTrimmedLeft (lr * 2 + 10.f), b.getButtonText(), juce::jlimit (11.f, 16.f, h * .6f),
+    paintPrinted (g, b.getLocalBounds().toFloat().withTrimmedLeft (lr * 2 + 10.f), b.getButtonText(), juce::jlimit (13.f, 16.f, h * .6f),
                   juce::Justification::centredLeft, b.isEnabled() ? colours::print : colours::printDim);
+    if (showsFocus (b)) paintFocusRing (g, b.getLocalBounds().toFloat(), 3.f);
 }
 
 void HardwareLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle style, juce::Slider& s)
@@ -305,6 +319,7 @@ void HardwareLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
         for (int i = -2; i <= 2; ++i) if (i != 0) g.fillRect (cap.getX() + 4.f, cap.getCentreY() + (float) i * 2.4f, cap.getWidth() - 8.f, 1.f);
         g.setColour (print); g.fillRect (cap.getX() + 3.f, cap.getCentreY() - .75f, cap.getWidth() - 6.f, 1.5f);
     }
+    if (showsFocus (s)) paintFocusRing (g, s.getLocalBounds().toFloat(), 3.f);
 }
 
 void HardwareLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
@@ -330,18 +345,25 @@ void HardwareLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
     g.setColour (juce::Colours::black); g.drawEllipse (knob, 1.f);
     g.setColour (s.findColour (juce::Slider::thumbColourId));
     g.drawLine (c.x + kr * .25f * std::sin (ang), c.y - kr * .25f * std::cos (ang), c.x + kr * .82f * std::sin (ang), c.y - kr * .82f * std::cos (ang), 2.f);
+    if (showsFocus (s))
+    {
+        const auto ring = juce::Rectangle<float> (rad * 2.f + 6.f, rad * 2.f + 6.f).withCentre (c)
+                              .getIntersection (s.getLocalBounds().toFloat().reduced (1.f));
+        g.setColour (ledBlue.withAlpha (.35f)); g.drawEllipse (ring, 3.f);
+        g.setColour (ledBlue); g.drawEllipse (ring.reduced (.5f), 2.f);
+    }
 }
 
 void HardwareLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
 {
     paintRecess (g, juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (.5f), 3.f);
-    if (box.hasKeyboardFocus (false)) { g.setColour (colours::print.withAlpha (.35f)); g.drawRoundedRectangle (juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (.5f), 3.f, 1.f); }
+    if (showsFocus (box)) paintFocusRing (g, juce::Rectangle<float> (0, 0, (float) w, (float) h), 3.f);
     juce::Path tri; const float ax = (float) w - 12.f, ay = (float) h * .5f;
     tri.addTriangle (ax - 4.f, ay - 2.f, ax + 4.f, ay - 2.f, ax, ay + 3.f);
     g.setColour (colours::print.withMultipliedAlpha (box.isEnabled() ? 1.f : .4f)); g.fillPath (tri);
 }
 
-juce::Font HardwareLookAndFeel::getComboBoxFont (juce::ComboBox& b) { return Fonts::label (juce::jlimit (12.f, 17.f, (float) b.getHeight() * .62f)); }
+juce::Font HardwareLookAndFeel::getComboBoxFont (juce::ComboBox& b) { return Fonts::label (juce::jlimit (13.f, 17.f, (float) b.getHeight() * .62f)); }
 
 void HardwareLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
@@ -379,7 +401,7 @@ void HardwareLookAndFeel::fillTextEditorBackground (juce::Graphics& g, int w, in
 
 void HardwareLookAndFeel::drawTextEditorOutline (juce::Graphics& g, int w, int h, juce::TextEditor& e)
 {
-    if (e.hasKeyboardFocus (true) && ! e.isReadOnly()) { g.setColour (colours::print.withAlpha (.45f)); g.drawRoundedRectangle (juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (.5f), 3.f, 1.f); }
+    if (e.hasKeyboardFocus (true) && ! e.isReadOnly()) paintFocusRing (g, juce::Rectangle<float> (0, 0, (float) w, (float) h), 3.f);
 }
 
 void HardwareLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbPos, int thumbSize, bool over, bool down)

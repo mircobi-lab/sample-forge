@@ -39,6 +39,10 @@ namespace colours
     inline const juce::Colour ledOff        { 0xff1b1d1f };
 }
 
+// Impostazioni di Accessibilità del sistema (sul Mac; altrove restituiscono false). Lette ogni volta: costano poco.
+bool systemReducesMotion();       // Riduci movimento: niente lampeggi ripetuti, zoom o scorrimenti automatici
+bool systemIncreasesContrast();   // Aumenta contrasto: bordi e scritte secondarie più chiari
+
 struct Fonts
 {
     static juce::Font display (float height);   // Bebas Neue
