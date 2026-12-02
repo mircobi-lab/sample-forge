@@ -1,3 +1,6 @@
 dist/
 node_modules/
 .DS_Store
+
+# grafo di graphify, si rigenera con: graphify update .
+graphify-out/
