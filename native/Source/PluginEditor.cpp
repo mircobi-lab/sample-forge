@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 
 #include "MBStudioAccess.h"
+#include "MBStudioLookAndFeel.h"
 namespace ui = mbstudio::ui;
 namespace C = mbstudio::ui::colours;
 
@@ -160,7 +161,7 @@ void PadView::paint (juce::Graphics& g)
     if (pad)
     {
         g.setColour (C::print); g.setFont (ui::Fonts::display (17.f));
-        g.drawFittedText (u8 (pad->label).toUpperCase(), in.removeFromTop (17.f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        g.drawFittedText (mbstudio::ui::upper (u8 (pad->label)), in.removeFromTop (17.f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         g.setColour (C::printDim); g.setFont (ui::Fonts::label (12.5f));
         g.drawFittedText (juce::String (pad->dur, 2) + " s  " + u8 (pad->sub), in.toNearestInt(), juce::Justification::topLeft, 1, 0.8f);
     }
@@ -357,7 +358,7 @@ void SampleForgeEditor::refreshSeqLabels()
     std::array<juce::String, sf::padsPerBank> l;
     if (auto r = proc.getResult())
         for (int i = 0; i < sf::padsPerBank; ++i)
-            if (auto pad = r->banks[(size_t) bank].pads[(size_t) i]) l[(size_t) i] = u8 (pad->label).toUpperCase();
+            if (auto pad = r->banks[(size_t) bank].pads[(size_t) i]) l[(size_t) i] = mbstudio::ui::upper (u8 (pad->label));
     seqGrid.setLabels (l);
 }
 
@@ -597,8 +598,8 @@ void SampleForgeEditor::paint (juce::Graphics& g)
     g.setColour (C::print); g.setFont (ui::Fonts::label (15.f));
     const juce::String song = proc.hasSong() ? proc.getSongName() + "  -  " + juce::String ((int) proc.getSongDuration() / 60) + ":" + juce::String ((int) proc.getSongDuration() % 60).paddedLeft ('0', 2)
                                              : juce::String::fromUTF8 ("NESSUN BRANO CARICATO - TRASCINA QUI UN FILE AUDIO O GLI STEM");
-    g.drawFittedText (song.toUpperCase(), lcd.removeFromTop (22), juce::Justification::centredLeft, 1, 0.85f);
-    g.drawText (r ? juce::String::fromUTF8 ("TONALITÀ: ") + u8 (r->key.name) + " (" + u8 (r->key.it).toUpperCase() + ")" : juce::String::fromUTF8 ("TONALITÀ: -"), lcd.removeFromTop (22), juce::Justification::centredLeft);
+    g.drawFittedText (mbstudio::ui::upper (song), lcd.removeFromTop (22), juce::Justification::centredLeft, 1, 0.85f);
+    g.drawText (r ? juce::String::fromUTF8 ("TONALITÀ: ") + u8 (r->key.name) + " (" + mbstudio::ui::upper (u8 (r->key.it)) + ")" : juce::String::fromUTF8 ("TONALITÀ: -"), lcd.removeFromTop (22), juce::Justification::centredLeft);
     juce::StringArray prog;
     if (r) for (auto& c : r->progression) { auto s = u8 (c); if (prog.isEmpty() || prog[prog.size() - 1] != s) prog.add (s); }
     g.setColour (C::printDim); g.setFont (ui::Fonts::label (14.f));

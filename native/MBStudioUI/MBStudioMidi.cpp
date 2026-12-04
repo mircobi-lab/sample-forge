@@ -339,8 +339,8 @@ juce::String MidiMapper::describe (const juce::String& id) const
 
 juce::String MidiMapper::paramName (const juce::String& id) const
 {
-    if (indexOf.contains (id)) return params[indexOf[id]]->getName (40).toUpperCase();
-    return id.toUpperCase();
+    if (indexOf.contains (id)) return mbstudio::ui::upper (params[indexOf[id]]->getName (40));
+    return mbstudio::ui::upper (id);
 }
 
 bool MidiMapper::applyProfile (int index)
