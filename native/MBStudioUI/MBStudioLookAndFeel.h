@@ -43,6 +43,9 @@ namespace colours
 bool systemReducesMotion();       // Riduci movimento: niente lampeggi ripetuti, zoom o scorrimenti automatici
 bool systemIncreasesContrast();   // Aumenta contrasto: bordi e scritte secondarie più chiari
 
+// Maiuscole giuste anche per le lettere accentate (usare al posto di String::toUpperCase).
+juce::String upper (const juce::String&);
+
 struct Fonts
 {
     static juce::Font display (float height);   // Bebas Neue

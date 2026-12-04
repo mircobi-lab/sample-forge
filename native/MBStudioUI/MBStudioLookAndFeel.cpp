@@ -87,7 +87,7 @@ void paintEngravedLine (juce::Graphics& g, juce::Point<float> a, juce::Point<flo
 float chipWidth (const juce::String& text, float height)
 {
     const auto f = Fonts::display (height * .82f);
-    return juce::GlyphArrangement::getStringWidth (f, text.toUpperCase()) + height * .7f;
+    return juce::GlyphArrangement::getStringWidth (f, mbstudio::ui::upper (text)) + height * .7f;
 }
 
 void paintChip (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, float fontHeight)
@@ -95,13 +95,13 @@ void paintChip (juce::Graphics& g, juce::Rectangle<float> r, const juce::String&
     g.setColour (colours::chip); g.fillRoundedRectangle (r, 2.f);
     g.setColour (colours::chipText);
     g.setFont (Fonts::display (fontHeight > 0 ? fontHeight : r.getHeight() * .82f));
-    g.drawText (text.toUpperCase(), r.translated (0, .5f), juce::Justification::centred, false);
+    g.drawText (mbstudio::ui::upper (text), r.translated (0, .5f), juce::Justification::centred, false);
 }
 
 void paintPrinted (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, float h, juce::Justification j, juce::Colour c)
 {
     g.setColour (c); g.setFont (Fonts::label (h));
-    g.drawText (text.toUpperCase(), r, j, true);
+    g.drawText (mbstudio::ui::upper (text), r, j, true);
 }
 
 void paintLeaderLabel (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, float h)
@@ -180,11 +180,11 @@ void paintBrand (juce::Graphics& g, juce::Rectangle<float> r, const juce::String
     const auto logo = paintLogo (g, r.withHeight (h).withWidth (r.getWidth() * .7f), false, style);
     if (badge.isEmpty()) return;
     auto bf = Fonts::display (h * .78f).withExtraKerningFactor (.1f);
-    const float bw = juce::GlyphArrangement::getStringWidth (bf, badge.toUpperCase()) + h * .6f;
+    const float bw = juce::GlyphArrangement::getStringWidth (bf, mbstudio::ui::upper (badge)) + h * .6f;
     const juce::Rectangle<float> b (logo.getRight() + h * .35f, r.getCentreY() - h * .44f, bw, h * .88f);
     g.setColour (style == Imprint::printed ? colours::print : colours::printDim);
     g.drawRoundedRectangle (b.reduced (.75f), 3.f, 1.5f);
-    g.setFont (bf); g.drawText (badge.toUpperCase(), b.translated (h * .02f, h * .04f), juce::Justification::centred, false);
+    g.setFont (bf); g.drawText (mbstudio::ui::upper (badge), b.translated (h * .02f, h * .04f), juce::Justification::centred, false);
 }
 
 //==============================================================================
@@ -266,7 +266,7 @@ void HardwareLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b
     if (b.getClickingTogglesState() || (bool) b.getProperties()["led"]) r.removeFromLeft (juce::jlimit (8.f, 12.f, r.getHeight() * .5f));
     g.setFont (getTextButtonFont (b, b.getHeight()));
     g.setColour (colours::print.withMultipliedAlpha (b.isEnabled() ? 1.f : .4f));
-    g.drawFittedText (b.getButtonText().toUpperCase(), r.toNearestInt(), juce::Justification::centred, 1, .7f);
+    g.drawFittedText (mbstudio::ui::upper (b.getButtonText()), r.toNearestInt(), juce::Justification::centred, 1, .7f);
 }
 
 juce::Font HardwareLookAndFeel::getTextButtonFont (juce::TextButton&, int h) { return Fonts::display (juce::jlimit (12.f, 18.f, (float) h * .58f)); }
@@ -461,5 +461,29 @@ void LedMeter::paint (juce::Graphics& g)
         g.setColour (on ? c : colours::ledOff); g.fillRoundedRectangle (seg, 1.f);
         if (on) { g.setColour (juce::Colours::white.withAlpha (.25f)); g.fillRect (seg.withHeight (1.f).translated (0, 1.f).reduced (1.f, 0)); }
     }
+}
+}
+
+namespace mbstudio::ui
+{
+// Maiuscole che funzionano anche con le lettere accentate: towupper della libreria C, che JUCE usa per
+// toUpperCase, con la lingua "C" lascia minuscole à è é ì ò ù. I font del kit hanno tutte le maiuscole
+// accentate (À È É Ì Ò Ù), quindi si scrive VELOCITÀ e non VELOCITà o VELOCITA'.
+juce::String upper (const juce::String& s)
+{
+    juce::String out;
+    out.preallocateBytes (s.getNumBytesAsUTF8() + 4);
+    for (auto p = s.getCharPointer(); ! p.isEmpty();)
+    {
+        const auto c = p.getAndAdvance();
+        auto u = juce::CharacterFunctions::toUpperCase (c);
+        if (u == c)
+        {
+            if (c >= 0xe0 && c <= 0xfe && c != 0xf7) u = c - 0x20;   // à..þ -> À..Þ (Latin-1)
+            else if (c == 0xff)                       u = 0x178;      // ÿ -> Ÿ
+        }
+        out << juce::String::charToString (u);
+    }
+    return out;
 }
 }
