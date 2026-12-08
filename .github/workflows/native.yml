@@ -101,6 +101,26 @@ jobs:
           name: SampleForge-macOS
           path: native/build/SampleForge_artefacts/Release/*.zip
 
+  push-colour-test:
+    name: Prova colori Push 2 (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configura e compila
+        working-directory: native
+        run: |
+          cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build --config Release --target sf_push_colour_test --parallel 3
+      - name: Pacchetto
+        working-directory: native/build/sf_push_colour_test_artefacts/Release
+        run: |
+          lipo -info sf_push_colour_test
+          zip -j ../../../sf_push_colour_test-macOS.zip sf_push_colour_test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sf_push_colour_test-macOS
+          path: native/sf_push_colour_test-macOS.zip
+
   windows:
     name: Windows (x64)
     needs: engine
