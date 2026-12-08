@@ -343,6 +343,7 @@ void ControllerLeds::sendNotes (const std::vector<std::pair<int, Col>>& changes)
 void ControllerLeds::refresh (bool force)
 {
     if (! host.padState || ! host.currentBank) return;
+    if (kind == Kind::push && host.pushHoldsPads && host.pushHoldsPads()) { sent.fill (-1); return; }   // animazione d'avvio
     const int bank = juce::jlimit (0, 4, host.currentBank());
 
     std::array<int, 128> want; want.fill (0);
@@ -356,7 +357,7 @@ void ControllerLeds::refresh (bool force)
     }
     for (int b = 0; b < 5; ++b)
     {
-        const int n = bankNote (kind, b);
+        const int n = kind == Kind::push ? -1 : bankNote (kind, b);   // Push: banchi sui tasti sopra i pad (Push2Surface)
         if (n >= 0 && n < 128) want[(size_t) n] = 1 + (int) (b == bank ? Col::amber : bankHas[(size_t) b] ? Col::dim : Col::off);
     }
 

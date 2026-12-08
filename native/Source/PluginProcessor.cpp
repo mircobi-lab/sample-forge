@@ -75,6 +75,7 @@ SampleForgeProcessor::SampleForgeProcessor()
     };
     h.pushMidi = [this] (const juce::MidiMessage& m) { push->handleMidi (m); };
     h.pushTick = [this] { push->tick(); };
+    h.pushHoldsPads = [this] { return push->isIntroRunning(); };
     leds = std::make_unique<ControllerLeds> (std::move (h));
     if (juce::SystemStats::getEnvironmentVariable ("SF_NO_LEDS", {}).isNotEmpty()) ledsWanted = false;
     setControllerLeds (ledsWanted);

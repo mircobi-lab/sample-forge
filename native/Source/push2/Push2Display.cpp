@@ -28,7 +28,16 @@ Push2Display::~Push2Display()
 {
     stopThread (3000);
 
-    if (handle != nullptr || socket.isConnected())
+    if (resetOnClose && handle != nullptr)
+    {
+        // Sample Forge chiude: libera il display e azzera la connessione USB, cosi' il Push
+        // riparte come appena collegato invece di restare sull'ultima immagine.
+        libusb_release_interface (handle, push2::displayInterface);
+        libusb_reset_device (handle);
+        libusb_close (handle);
+        handle = nullptr;
+    }
+    else if (handle != nullptr || socket.isConnected())
     {
         // Lascia il display nero invece dell'ultima immagine
         std::vector<std::uint8_t> black (push2::displayWidth * push2::displayHeight * 3, 0);

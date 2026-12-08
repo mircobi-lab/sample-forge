@@ -28,6 +28,7 @@ public:
         std::function<void (bool connected)> pushConnected;            // thread dei messaggi
         std::function<void (const juce::MidiMessage&)> pushMidi;       // thread MIDI
         std::function<void()> pushTick;                                // thread dei messaggi, 25 Hz
+        std::function<bool()> pushHoldsPads;                           // true durante l'animazione d'avvio
     };
 
     explicit ControllerLeds (Host);

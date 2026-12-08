@@ -6,7 +6,9 @@
 // Pad 8x8 (note 36..99, riga 1 in basso):
 //   righe 1-5  (36-75)  i 40 pad: banco 1 in basso ... banco 5. Suonano con la forza del colpo.
 //   righe 6-7  (76-91)  i 16 passi della battuta mostrata, per il pad scelto (riga 6 = passi 1-8).
-//   riga 8     (92-96)  banchi 1-5; 98 battuta precedente, 99 battuta successiva (97 libero).
+//   riga 8     (92-99)  gli 8 comandi della pagina aperta (scritti sul display).
+// Tasti sopra la griglia (sotto il display, cc 20-27): banchi 1-5, battuta < e >, PANIC. Sempre uguali.
+// Tasti sopra il display (cc 102-109): 5 pagine, poi ASCOLTA, METRONOMO, AIUTO.
 //
 // Thread: handleMidi arriva dal thread MIDI. I pad vanno subito al processore (senza ritardo),
 // tutto il resto entra in una coda letta da tick() sul thread dei messaggi, 25 volte al secondo.
@@ -54,8 +56,19 @@ public:
 
     // ---- tabelle statiche (prove)
     static juce::String pageName (Page);
-    /** Nome del tasto sotto il display (0..7) nella pagina; "" se il tasto non fa nulla. */
-    static juce::String lowerLabel (Page, int index);
+    /** Comando del pad i (0..7) della riga 8 nella pagina. */
+    static juce::String rowLabel (Page, int index);
+    /** Tasti sopra la griglia (cc 20-27), uguali in tutte le pagine. */
+    static juce::String lowerLabel (int index);
+    /** Tasti sopra il display (cc 102-109). */
+    static juce::String upperLabel (int index);
+    bool isHelpShown() const { return help; }
+    bool isIntroRunning() const { return intro.load(); }
+    /** Immagine dell'animazione d'avvio al tempo t (secondi). */
+    juce::Image renderIntro (double t) const;
+    /** Colore (indice 1..16 della tavolozza blu) del pad nota n al tempo t. */
+    static int introPadShade (int note, double t);
+    bool isSuspended() const { return suspended.load(); }
 
 private:
     void handleQueued (const juce::MidiMessage&);
@@ -63,7 +76,10 @@ private:
     void onButton (int cc, bool down);
     void onEncoder (int index, int delta);   // 0..7 in fila, 8 tempo, 9 swing, 10 master
     void onStepPad (int note, bool down);
+    void onRow (int index, bool down);
     void onLower (int index);
+    void toggleUser();
+    void toggleSolo (int bank);
     void selectBank (int bank);
     void setPage (Page);
     void flash (const juce::String&);
@@ -71,6 +87,7 @@ private:
     void undo();
     void exportToDesktop();
     void updateLeds (bool force);
+    int rowColour (int index) const;
     void setLed (int number, bool isCC, int value, bool force);
 
     struct Cell { juce::String name, value; };
@@ -88,7 +105,19 @@ private:
     Page page = Page::banco;
     std::atomic<int> selPad { 0 };
     std::atomic<bool> accent { false };
-    bool shift = false;
+    bool shift = false, help = false;
+    // animazione d'avvio: logo, triangoli, pad in blu
+    std::atomic<bool> intro { false }, introEnd { false };
+    double introStart = 0;
+    std::array<std::array<uint8_t, 4>, 17> paletteBackup {};   // r g b w delle voci 1..16
+    std::atomic<uint32_t> paletteGot { 0 };                    // bit i = voce i letta
+    bool paletteSet = false;
+    void startIntro();
+    void tickIntro();
+    void setBluePalette();
+    void restorePalette();
+    void parseSysEx (const juce::MidiMessage&);
+    std::atomic<bool> suspended { false };   // Push restituito ad Ableton Live con il tasto User
     std::atomic<bool> select { false }, del { false };   // letti anche dal thread MIDI
     int shownBar = 0;
     std::array<int, 11> encAcc {};

@@ -2,6 +2,7 @@
 // Uso: sf_plugin_test <file audio> <zip di uscita>
 #include "../Source/PluginProcessor.h"
 #include <juce_events/juce_events.h>
+#include <set>
 
 static float rms (const juce::AudioBuffer<float>& b) { return std::max (b.getRMSLevel (0, 0, b.getNumSamples()), b.getRMSLevel (1, 0, b.getNumSamples())); }
 
@@ -138,6 +139,22 @@ int main (int argc, char** argv)
         check (demo.sampler.settings[0].vol.load() < v0, "Push: primo rotativo in pagina BANCO = volume del banco");
         cc (46, 127); cc (46, 0);
         check (demo.uiBank.load() == 1, "Push: freccia su = banco successivo");
+        cc (22, 127); cc (22, 0);
+        check (demo.uiBank.load() == 2, "Push: tasto 3 sopra la griglia = banco 3");
+        send (juce::MidiMessage::noteOn (1, 92, (juce::uint8) 100)); send (juce::MidiMessage::noteOff (1, 92));
+        check (demo.uiBank.load() == 2, "Push: la riga 8 dei pad non cambia piu' banco");
+        cc (103, 127); cc (103, 0);
+        send (juce::MidiMessage::noteOn (1, 92, (juce::uint8) 100)); send (juce::MidiMessage::noteOff (1, 92));
+        check (demo.seq.playing.load(), "Push: in SEQUENZA il primo pad della riga 8 = PLAY");
+        send (juce::MidiMessage::noteOn (1, 94, (juce::uint8) 100));
+        check (! demo.seq.playing.load(), "Push: in SEQUENZA il terzo pad della riga 8 = STOP");
+        cc (109, 127); cc (109, 0);
+        check (surf.isHelpShown(), "Push: tasto 8 sopra il display = AIUTO");
+        cc (109, 127); cc (109, 0);
+        for (int i = 0; i < 8; ++i)
+            for (int pg = 0; pg < 5; ++pg)
+                check (Push2Surface::rowLabel ((Push2Surface::Page) pg, i).isNotEmpty(), "Push: pagina " + juce::String (pg + 1) + ", pad " + juce::String (i + 1) + " della riga 8 ha un comando");
+        cc (102, 127); cc (102, 0);
         cc (79, 3);
         check (demo.masterGain.load() > 1.f, "Push: rotativo Master = volume generale");
         demo.masterGain = 1.f;
@@ -146,10 +163,27 @@ int main (int argc, char** argv)
         int lit = 0;
         for (int y = 0; y < 160; y += 2) for (int x = 0; x < 960; x += 2) if (img.getPixelAt (x, y).getBrightness() > 0.5f) ++lit;
         check (lit > 500, "Push: il display ha scritte (" + juce::String (lit) + " punti chiari)");
+        {
+            bool inRange = true; std::set<int> shades;
+            for (int n = 36; n < 100; ++n) for (double t = 0; t < 3; t += 0.1) { const int v = Push2Surface::introPadShade (n, t); inRange &= v >= 1 && v <= 16; shades.insert (v); }
+            check (inRange && shades.size() >= 12, "Push: animazione dei pad nelle 16 sfumature di blu (" + juce::String ((int) shades.size()) + " usate)");
+            const auto late = surf.renderIntro (2.5);
+            int white = 0;
+            for (int y = 0; y < 160; y += 2) for (int x = 0; x < 960; x += 2) if (late.getPixelAt (x, y).getBrightness() > 0.8f) ++white;
+            check (white > 800, "Push: a fine animazione restano logo e invito (" + juce::String (white) + " punti bianchi)");
+        }
         if (auto shot = juce::SystemStats::getEnvironmentVariable ("SF_PUSH_SHOT", {}); shot.isNotEmpty())
-            for (int pg = 0; pg < 5; ++pg)
+            for (double t : { 0.25, 0.6, 1.0, 2.4 })
             {
-                cc (102 + pg, 127); cc (102 + pg, 0);
+                juce::File f (shot + "-intro-" + juce::String (t, 2) + ".png");
+                f.deleteFile();
+                juce::FileOutputStream os (f);
+                juce::PNGImageFormat().writeImageToStream (surf.renderIntro (t), os);
+            }
+        if (auto shot = juce::SystemStats::getEnvironmentVariable ("SF_PUSH_SHOT", {}); shot.isNotEmpty())
+            for (int pg = 0; pg < 6; ++pg)
+            {
+                cc (pg < 5 ? 102 + pg : 109, 127); cc (pg < 5 ? 102 + pg : 109, 0);
                 juce::File f (shot + "-" + juce::String (pg + 1) + ".png");
                 f.deleteFile();
                 juce::FileOutputStream os (f);

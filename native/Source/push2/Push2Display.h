@@ -30,6 +30,8 @@ public:
     void setImage (const juce::Image& image); // 960x160, qualsiasi formato
     State getState() const noexcept { return state.load(); }
     juce::String getLastError() const;
+    /** All'uscita: niente frame nero, azzera la connessione USB cosi' il Push riparte da solo. */
+    void setResetOnClose (bool r) noexcept { resetOnClose = r; }
 
 private:
     void run() override;
@@ -47,4 +49,5 @@ private:
     std::vector<std::uint8_t> pending; // frame gia' codificato
     juce::String lastError;
     std::atomic<State> state { State::searching };
+    bool resetOnClose = false;
 };

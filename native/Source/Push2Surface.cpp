@@ -4,6 +4,7 @@
 #include "push2/Push2Display.h"
 #include "push2/Push2Protocol.h"
 #include "../MBStudioUI/MBStudioLookAndFeel.h"
+#include "MBStudioUIFonts.h"
 #include <cmath>
 #include <cstring>
 
@@ -34,6 +35,18 @@ bool isRgbButton (int cc)
         || (cc >= upperRow && cc < upperRow + 8) || (cc >= lowerRow && cc < lowerRow + 8) || (cc >= scene && cc < scene + 8);
 }
 
+// i 65 tasti del Push 2 (Push2-map.json)
+const int allButtons[] = { 3, 9, 118, 119, 60, 61, 29, 35, 117, 116, 88, 87, 90, 89, 86, 85,
+                           102, 103, 104, 105, 106, 107, 108, 109, 20, 21, 22, 23, 24, 25, 26, 27,
+                           43, 42, 41, 40, 39, 38, 37, 36, 30, 59, 52, 53, 110, 112, 111, 113, 28,
+                           46, 47, 44, 45, 56, 57, 58, 31, 50, 51, 55, 54, 62, 63, 49, 48 };
+
+// 36 = 1/4 ... 43 = 1/32t -> valore del sequencer (1 = 1/16, 2 = 1/8, 4 = 1/4)
+int scenePick (int cc)
+{
+    switch (cc) { case 36: case 37: return 4; case 38: case 39: return 2; default: return 1; }
+}
+
 const char* bankNames[5] = { "DRUMS", "VOCI", "LOOP", "ACCORDI", "BASSO" };
 const char* modeNames[3] = { "ONE SHOT", "GATE", "LATCH" };
 
@@ -60,26 +73,187 @@ void Push2Surface::attach (std::function<void (const juce::MidiMessage&)> send)
     }
     if (display == nullptr && juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_DISPLAY", {}).isEmpty())
         display = std::make_unique<Push2Display>();
-    updateLeds (true);
+    if (juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_INTRO", {}).isEmpty()) startIntro();
+    else updateLeds (true);
 }
 
 void Push2Surface::detach()
 {
-    if (sender)
+    if (sender && ! suspended.load())
     {
-        for (int i = 0; i < 256; ++i)
-            if (ledSent[(size_t) i] > 0)
-                sender (i < 128 ? juce::MidiMessage::noteOn (1, i, (juce::uint8) 0)
-                                : juce::MidiMessage::controllerEvent (1, i - 128, 0));
+        // luci spente, tavolozza di prima, modalita' Live: il Push torna com'era
+        for (int i = 0; i < 128; ++i) sender (juce::MidiMessage::noteOn (1, i, (juce::uint8) 0));
+        for (int cc : allButtons) sender (juce::MidiMessage::controllerEvent (1, cc, 0));
+        restorePalette();
+        const auto live = push2::setMidiMode (push2::midiModeLive);
+        sender (juce::MidiMessage::createSysExMessage (live.data() + 1, (int) live.size() - 2));
+        juce::Thread::sleep (40);   // lascia uscire i messaggi prima di azzerare l'USB
     }
     sender = nullptr;
-    display.reset();   // il distruttore manda un frame nero e libera l'USB
+    if (display != nullptr) display->setResetOnClose (true);
+    display.reset();   // libera il display e azzera l'USB: il Push riparte da solo
     ledSent.fill (-1);
+    intro = false; suspended = false;
+}
+
+//==============================================================================
+// Animazione d'avvio
+void Push2Surface::startIntro()
+{
+    intro = true; introEnd = false; paletteSet = false; paletteGot = 0;
+    introStart = juce::Time::getMillisecondCounterHiRes() / 1000.0;
+    if (! sender) return;
+    for (int cc : allButtons) setLed (cc, true, 0, true);
+    for (int i = 1; i <= 16; ++i)
+    {
+        // "Get LED Color Palette Entry" (0x04): la risposta torna con i valori di fabbrica da rimettere all'uscita
+        const uint8_t get[] = { 0x00, 0x21, 0x1D, 0x01, 0x01, 0x04, (uint8_t) i };
+        sender (juce::MidiMessage::createSysExMessage (get, (int) sizeof (get)));
+    }
+}
+
+void Push2Surface::parseSysEx (const juce::MidiMessage& m)
+{
+    const auto* d = m.getSysExData();
+    if (m.getSysExDataSize() < 15 || d[0] != 0x00 || d[1] != 0x21 || d[2] != 0x1D || d[5] != 0x04) return;
+    const int idx = d[6];
+    if (idx < 1 || idx > 16) return;
+    auto v = [&] (int k) { return (uint8_t) ((d[k] & 0x7F) | ((d[k + 1] & 0x01) << 7)); };
+    paletteBackup[(size_t) idx] = { v (7), v (9), v (11), v (13) };
+    paletteGot.fetch_or (1u << idx);
+}
+
+void Push2Surface::setBluePalette()
+{
+    if (! sender) return;
+    // 16 sfumature: blu notte -> blu MBStudio -> azzurro -> ghiaccio
+    const juce::Colour stops[] = { juce::Colour (0, 8, 48), juce::Colour (0, 60, 200), juce::Colour (40, 140, 255),
+                                   juce::Colour (110, 210, 255), juce::Colour (200, 245, 255) };
+    for (int i = 1; i <= 16; ++i)
+    {
+        const float x = (i - 1) / 15.f * 4.f;
+        const int k = juce::jmin (3, (int) x);
+        const auto c = stops[k].interpolatedWith (stops[k + 1], x - (float) k);
+        const auto e = push2::setPaletteEntry (i, c.getRed(), c.getGreen(), c.getBlue(), 0);
+        sender (juce::MidiMessage::createSysExMessage (e.data() + 1, (int) e.size() - 2));
+    }
+    const auto re = push2::reapplyPalette();
+    sender (juce::MidiMessage::createSysExMessage (re.data() + 1, (int) re.size() - 2));
+    paletteSet = true;
+}
+
+void Push2Surface::restorePalette()
+{
+    if (! sender || ! paletteSet) return;
+    const uint32_t got = paletteGot.load();
+    for (int i = 1; i <= 16; ++i)
+        if (got & (1u << i))
+        {
+            const auto& b = paletteBackup[(size_t) i];
+            const auto e = push2::setPaletteEntry (i, b[0], b[1], b[2], b[3]);
+            sender (juce::MidiMessage::createSysExMessage (e.data() + 1, (int) e.size() - 2));
+        }
+    const auto re = push2::reapplyPalette();
+    sender (juce::MidiMessage::createSysExMessage (re.data() + 1, (int) re.size() - 2));
+    paletteSet = false;
+}
+
+int Push2Surface::introPadShade (int note, double t)
+{
+    const int i = note - 36, row = i / 8, col = i % 8;
+    const double dist = std::hypot (col - 3.5, row - 3.5);
+    const double v = 0.5 + 0.5 * std::sin (t * 3.2 - dist * 1.1);
+    return 1 + juce::jlimit (0, 15, (int) std::lround (v * 15.0));
+}
+
+void Push2Surface::tickIntro()
+{
+    const double t = juce::Time::getMillisecondCounterHiRes() / 1000.0 - introStart;
+    if (introEnd.load())
+    {
+        intro = false;
+        ledSent.fill (-1);
+        updateLeds (true);
+        frameCountdown = 0;
+        flash ("PRONTO");
+        return;
+    }
+    if (! paletteSet && (paletteGot.load() == 0x1FFFEu || t > 0.4)) setBluePalette();
+    for (int n = 36; n < 100; ++n) setLed (n, false, paletteSet ? introPadShade (n, t) : rgbBlue, false);
+    if (display != nullptr) display->setImage (renderIntro (t));
+}
+
+juce::Image Push2Surface::renderIntro (double t) const
+{
+    juce::Image img (juce::Image::RGB, push2::displayWidth, push2::displayHeight, true);
+    juce::Graphics g (img);
+    g.fillAll (juce::Colours::black);
+    const float cx = push2::displayWidth * 0.5f, cy = push2::displayHeight * 0.45f;
+
+    // esplosione di triangoli che zoomano uscendo dal display
+    juce::Random rnd (91);
+    const juce::Colour blues[] = { juce::Colours::white, ui::colours::ledBlue, juce::Colour (110, 210, 255), juce::Colour (0, 90, 230) };
+    for (int i = 0; i < 70; ++i)
+    {
+        const float ang = rnd.nextFloat() * juce::MathConstants<float>::twoPi;
+        const float speed = 260.f + rnd.nextFloat() * 520.f;
+        const float spin = (rnd.nextFloat() - 0.5f) * 9.f;
+        const float size0 = 3.f + rnd.nextFloat() * 6.f;
+        const float delay = rnd.nextFloat() * 0.45f;
+        const auto col = blues[i % 4];
+        const float tau = (float) t - delay;
+        if (tau < 0) continue;
+        const float r = speed * tau * (0.6f + tau);           // accelera: sembra venire verso chi guarda
+        const float size = size0 * (1.f + tau * 9.f);         // zoom
+        const float x = cx + std::cos (ang) * r * 1.6f, y = cy + std::sin (ang) * r * 0.55f;
+        if (x < -size * 2 || x > push2::displayWidth + size * 2 || y < -size * 2 || y > push2::displayHeight + size * 2) continue;
+        juce::Path tri;
+        tri.addTriangle (0, -size, size * 0.87f, size * 0.5f, -size * 0.87f, size * 0.5f);
+        tri.applyTransform (juce::AffineTransform::rotation (ang + spin * tau).translated (x, y));
+        g.setColour (col.withAlpha (juce::jlimit (0.f, 1.f, 1.2f - tau * 0.6f)));
+        if (i % 3 == 0) g.strokePath (tri, juce::PathStrokeType (1.5f + tau * 2.f)); else g.fillPath (tri);
+    }
+
+    // il logo bianco entra rimpicciolendo fino alla sua misura e resta
+    int size = 0;
+    if (const char* data = MBStudioUIFonts::getNamedResource ("mbstudio91logo_png", size))
+    {
+        const auto logo = juce::ImageCache::getFromMemory (data, size);
+        const float a = (float) juce::jlimit (0.0, 1.0, (t - 0.35) / 0.9);
+        const float ease = 1.f - (1.f - a) * (1.f - a);
+        const float w = 560.f * (1.35f - 0.35f * ease), h = w * (float) logo.getHeight() / (float) logo.getWidth();
+        g.setOpacity (ease);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (logo, juce::Rectangle<float> (cx - w * 0.5f, 66.f - h * 0.5f, w, h));
+        g.setOpacity (1.f);
+    }
+
+    // poi l'invito, che lampeggia piano (fermo con "Riduci movimento")
+    if (t > 1.8)
+    {
+        const bool still = ui::systemReducesMotion();
+        const float blink = still ? 1.f : (float) (0.55 + 0.45 * std::sin ((t - 1.8) * 4.0));
+        g.setColour (juce::Colours::white.withAlpha (juce::jlimit (0.f, 1.f, blink * (float) juce::jmin (1.0, (t - 1.8) / 0.4))));
+        g.setFont (ui::Fonts::display (24.f));
+        g.drawText ("PREMI UN PAD PER CONTINUARE", 0, 128, push2::displayWidth, 28, juce::Justification::centred, false);
+    }
+    return img;
 }
 
 //==============================================================================
 void Push2Surface::handleMidi (const juce::MidiMessage& m)
 {
+    if (m.isSysEx()) { parseSysEx (m); return; }
+    if (suspended.load())
+    {
+        if (m.isController() && m.getControllerNumber() == user) enqueue (m);
+        return;
+    }
+    if (intro.load())
+    {
+        if (m.isNoteOn() && m.getNoteNumber() >= 36 && m.getNoteNumber() < 100) introEnd = true;   // il pad non suona
+        return;
+    }
     // pad dei 40 campioni: subito al processore, con la forza del colpo
     if (m.isNoteOnOrOff())
     {
@@ -144,9 +318,7 @@ void Push2Surface::handleQueued (const juce::MidiMessage& m)
         const bool down = m.isNoteOn();
         if (n >= 36 && n < 76) { if (down) { saveUndo(); proc.seq.steps[(size_t) (n - 36)] = 0; flash ("PASSI DEL PAD CANCELLATI"); } return; }
         if (n >= 76 && n < 92) { onStepPad (n, down); return; }
-        if (n >= 92 && n < 97) { if (down) { if (del.load()) { saveUndo(); proc.seq.clearBank (n - 92); flash ("CANCELLATO BANCO " + juce::String (n - 91)); } else selectBank (n - 92); } return; }
-        if (n == 98 && down) { shownBar = juce::jmax (0, shownBar - 1); return; }
-        if (n == 99 && down) { shownBar = juce::jmin (proc.seq.bars.load() - 1, shownBar + 1); return; }
+        if (n >= 92 && n < 100) { onRow (n - 92, down); return; }
         return;   // note 0..10 = tocco dei rotativi, 12 = tocco della striscia
     }
     if (m.isPitchWheel() && proc.hasSong())
@@ -221,29 +393,97 @@ juce::String Push2Surface::pageName (Page p)
     return (int) p >= 0 && p < Page::count ? n[(int) p] : "";
 }
 
-juce::String Push2Surface::lowerLabel (Page p, int i)
+juce::String Push2Surface::rowLabel (Page p, int i)
 {
     static const char* t[5][8] = {
-        { "BANCO 1", "BANCO 2", "BANCO 3", "BANCO 4", "BANCO 5", "MODO", "CHOKE", "VALORI BASE" },
+        { "MODO", "CHOKE", "VALORI BASE", "OTTAVA -", "OTTAVA +", "MUTE BANCO", "SOLO BANCO", "PROVA PAD" },
         { "PLAY", "REC", "STOP", "METRONOMO", "MUTE BANCO", "CANC. PAD", "CANC. BANCO", "CANC. TUTTO" },
-        { "MUTE 1", "MUTE 2", "MUTE 3", "MUTE 4", "MUTE 5", "", "", "PANIC" },
-        { "ASCOLTA", "CARICA", "BRANO PROVA", "BPM /2", "BPM X2", "RIAFFETTA", "", "" },
-        { "16/24 BIT", "432 HZ", "STEM", "LOOP SEQ", "", "", "", "ESPORTA" } };
+        { "MUTE 1", "MUTE 2", "MUTE 3", "MUTE 4", "MUTE 5", "SBLOCCA TUTTI", "METRONOMO", "SOLO BANCO" },
+        { "ASCOLTA", "CARICA", "BRANO PROVA", "BPM /2", "BPM X2", "RIAFFETTA", "DALL'INIZIO", "FERMA" },
+        { "16/24 BIT", "432 HZ", "STEM", "LOOP SEQ", "PREDEFINITE", "SOLO PAD", "COMPLETO", "ESPORTA" } };
     if (p >= Page::count || i < 0 || i > 7) return {};
     return juce::String::fromUTF8 (t[(int) p][i]);
 }
 
+juce::String Push2Surface::lowerLabel (int i)
+{
+    static const char* t[8] = { "1 DRUMS", "2 VOCI", "3 LOOP", "4 ACCORDI", "5 BASSO", "< BATTUTA", "BATTUTA >", "PANIC" };
+    return i >= 0 && i < 8 ? juce::String (t[i]) : juce::String();
+}
+
+juce::String Push2Surface::upperLabel (int i)
+{
+    if (i >= 0 && i < (int) Page::count) return pageName ((Page) i);
+    static const char* t[3] = { "ASCOLTA", "METRONOMO", "AIUTO" };
+    return i >= 5 && i < 8 ? juce::String (t[i - 5]) : juce::String();
+}
+
 void Push2Surface::onLower (int i)
+{
+    if (i < 5)
+    {
+        if (del.load()) { saveUndo(); proc.seq.clearBank (i); flash ("SEQUENZA DEL BANCO " + juce::String (i + 1) + " CANCELLATA"); }
+        else selectBank (i);
+    }
+    else if (i == 5) shownBar = juce::jmax (0, shownBar - 1);
+    else if (i == 6) shownBar = juce::jmin (proc.seq.bars.load() - 1, shownBar + 1);
+    else { proc.requestPanic(); flash ("PANIC"); }
+}
+
+void Push2Surface::toggleSolo (int bank)
+{
+    if (soloBank == bank)
+    {
+        for (int b = 0; b < 5; ++b) proc.seq.mute[(size_t) b] = muteBeforeSolo[(size_t) b];
+        soloBank = -1;
+    }
+    else
+    {
+        if (soloBank < 0) for (int b = 0; b < 5; ++b) muteBeforeSolo[(size_t) b] = proc.seq.mute[(size_t) b].load();
+        for (int b = 0; b < 5; ++b) proc.seq.mute[(size_t) b] = b != bank;
+        soloBank = bank;
+    }
+}
+
+void Push2Surface::toggleUser()
+{
+    if (! sender) return;
+    if (! suspended.load())
+    {
+        // restituisce il Push ad Ableton Live: modalita' Live e display libero
+        const auto live = push2::setMidiMode (push2::midiModeLive);
+        sender (juce::MidiMessage::createSysExMessage (live.data() + 1, (int) live.size() - 2));
+        display.reset();
+        suspended = true;
+        setLed (user, true, whiteDim, true);
+    }
+    else
+    {
+        const auto usr = push2::setMidiMode (push2::midiModeUser);
+        sender (juce::MidiMessage::createSysExMessage (usr.data() + 1, (int) usr.size() - 2));
+        suspended = false;
+        if (juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_DISPLAY", {}).isEmpty()) display = std::make_unique<Push2Display>();
+        updateLeds (true);
+        flash ("PUSH DI NUOVO A SAMPLE FORGE");
+    }
+}
+
+void Push2Surface::onRow (int i, bool down)
 {
     auto& s = proc.sampler.settings[(size_t) proc.uiBank.load()];
     const int bank = proc.uiBank.load();
+    if (page == Page::banco && i == 7) { if (down) proc.padDown (selPad.load(), 1.f); else proc.padUp (selPad.load()); return; }
+    if (! down) return;
     switch (page)
     {
         case Page::banco:
-            if (i < 5) selectBank (i);
-            else if (i == 5) s.mode = (s.mode.load() + 1) % 3;
-            else if (i == 6) s.choke = ! s.choke.load();
-            else { proc.sampler.applyDefaults (bank); flash ("BANCO " + juce::String (bank + 1) + ": VALORI DI BASE"); }
+            if (i == 0) s.mode = (s.mode.load() + 1) % 3;
+            else if (i == 1) s.choke = ! s.choke.load();
+            else if (i == 2) { proc.sampler.applyDefaults (bank); flash ("BANCO " + juce::String (bank + 1) + ": VALORI DI BASE"); }
+            else if (i == 3) s.pitch = juce::jlimit (-12.f, 12.f, s.pitch.load() - 12.f);
+            else if (i == 4) s.pitch = juce::jlimit (-12.f, 12.f, s.pitch.load() + 12.f);
+            else if (i == 5) proc.seq.mute[(size_t) bank] = ! proc.seq.mute[(size_t) bank].load();
+            else if (i == 6) toggleSolo (bank);
             break;
         case Page::sequenza:
             if (i == 0) proc.seq.playing = ! proc.seq.playing.load();
@@ -258,7 +498,9 @@ void Push2Surface::onLower (int i)
             break;
         case Page::mix:
             if (i < 5) proc.seq.mute[(size_t) i] = ! proc.seq.mute[(size_t) i].load();
-            else if (i == 7) { proc.requestPanic(); flash ("PANIC"); }
+            else if (i == 5) { for (auto& m : proc.seq.mute) m = false; soloBank = -1; flash ("TUTTI I BANCHI SUONANO"); }
+            else if (i == 6) proc.seq.metro = ! proc.seq.metro.load();
+            else toggleSolo (bank);
             break;
         case Page::brano:
             if (i == 0) proc.playOriginal (proc.isPlayingOriginal() ? -1 : 0);
@@ -274,12 +516,17 @@ void Push2Surface::onLower (int i)
                 const double b = newBpm > 0 ? newBpm : proc.getResult()->bpm;
                 proc.reslice (b); flash ("RIAFFETTO A " + juce::String (b, 1) + " BPM");
             }
+            else if (i == 6) proc.playOriginal (0);
+            else if (i == 7) proc.playOriginal (-1);
             break;
         case Page::esporta:
             if (i == 0) exportBits = exportBits == 24 ? 16 : 24;
             else if (i == 1) export432 = ! export432;
             else if (i == 2) exportStems = ! exportStems;
             else if (i == 3) exportLoop = ! exportLoop;
+            else if (i == 4) { exportBits = 24; export432 = false; exportStems = false; exportLoop = true; }
+            else if (i == 5) { export432 = false; exportStems = false; exportLoop = false; }
+            else if (i == 6) { exportBits = 24; export432 = true; exportStems = true; exportLoop = true; }
             else if (i == 7) exportToDesktop();
             break;
         case Page::count: break;
@@ -301,14 +548,23 @@ void Push2Surface::onButton (int cc, bool down)
     const int bank = proc.uiBank.load();
     auto& s = proc.sampler.settings[(size_t) bank];
 
-    if (cc >= upperRow && cc < upperRow + 8) { if (cc - upperRow < (int) Page::count) setPage ((Page) (cc - upperRow)); return; }
+    if (cc == user) { toggleUser(); return; }
+    if (cc >= upperRow && cc < upperRow + 8)
+    {
+        const int i = cc - upperRow;
+        if (i < (int) Page::count) { setPage ((Page) i); help = false; }
+        else if (i == 5) proc.playOriginal (proc.isPlayingOriginal() ? -1 : 0);
+        else if (i == 6) proc.seq.metro = ! proc.seq.metro.load();
+        else help = ! help;
+        return;
+    }
     if (cc >= lowerRow && cc < lowerRow + 8) { onLower (cc - lowerRow); return; }
     if (cc >= scene && cc < scene + 8)
     {
-        // colonna delle quantizzazioni: il sequencer ha 1/16, 1/8 e 1/4 (niente terzine, niente 1/32)
-        const int q = cc == 40 ? 1 : cc == 38 ? 2 : cc == 36 ? 4 : 0;
-        if (q > 0) { proc.seq.quant = q; flash ("QUANTIZZAZIONE 1/" + juce::String (16 / q)); }
-        else flash ("IL SEQUENCER LAVORA IN 1/16, 1/8 O 1/4");
+        // colonna delle quantizzazioni: il sequencer ha 1/16, 1/8 e 1/4. Terzine e 1/32 vanno al valore piu' vicino.
+        const int q = scenePick (cc);
+        proc.seq.quant = q;
+        flash ("QUANTIZZAZIONE 1/" + juce::String (16 / q) + (cc == 40 || cc == 38 || cc == 36 ? "" : " (LA PIU' VICINA)"));
         return;
     }
 
@@ -333,19 +589,7 @@ void Push2Surface::onButton (int cc, bool down)
         }
         case undoBtn:     undo(); break;
         case mute:        proc.seq.mute[(size_t) bank] = ! proc.seq.mute[(size_t) bank].load(); break;
-        case solo:
-            if (soloBank == bank)
-            {
-                for (int b = 0; b < 5; ++b) proc.seq.mute[(size_t) b] = muteBeforeSolo[(size_t) b];
-                soloBank = -1;
-            }
-            else
-            {
-                if (soloBank < 0) for (int b = 0; b < 5; ++b) muteBeforeSolo[(size_t) b] = proc.seq.mute[(size_t) b].load();
-                for (int b = 0; b < 5; ++b) proc.seq.mute[(size_t) b] = b != bank;
-                soloBank = bank;
-            }
-            break;
+        case solo:        toggleSolo (bank); break;
         case arrowUp:          selectBank (bank + 1); break;
         case arrowDown:        selectBank (bank - 1); break;
         case arrowLeft:        shownBar = juce::jmax (0, shownBar - 1); break;
@@ -401,9 +645,9 @@ void Push2Surface::onButton (int cc, bool down)
         }
         case newBtn:      saveUndo(); proc.seq.clearBank (bank); flash ("NUOVA SEQUENZA NEL BANCO " + juce::String (bank + 1)); break;
         case automate:    proc.requestPanic(); flash ("TUTTI I PAD FERMATI"); break;
-        case convert:     onLower (5); setPage (Page::brano); break;      // riaffetta al BPM scelto
+        case convert:     setPage (Page::brano); onRow (5, true); break;  // riaffetta al BPM scelto
         case browse:
-        case addTrack:    setPage (Page::brano); onLower (1); break;      // carica un brano
+        case addTrack:    setPage (Page::brano); onRow (1, true); break;  // carica un brano
         case addDevice:   proc.loadDemo(); break;
         case device:
         case note:        setPage (Page::banco); break;
@@ -415,7 +659,7 @@ void Push2Surface::onButton (int cc, bool down)
         case layout:      selectBank ((bank + 1) % 5); break;
         case repeat:      proc.seq.playing = true; proc.seq.rec = false; break;   // riparte dall'inizio
         case scale:       flash (proc.getResult() != nullptr ? u8 ("TONALIT\xc3\x80: ") + juce::String (juce::CharPointer_UTF8 (proc.getResult()->key.it.c_str())) : juce::String ("NESSUN BRANO")); break;
-        default: break;   // User (59) cambia modalita' del Push: non si tocca
+        default: break;
     }
 }
 
@@ -556,6 +800,46 @@ std::array<Push2Surface::Cell, 8> Push2Surface::cells() const
     return c;
 }
 
+// Colore di un comando della riga 8 nella pagina (indice della tavolozza del Push)
+int Push2Surface::rowColour (int i) const
+{
+    const int bank = proc.uiBank.load();
+    const auto& s = proc.sampler.settings[(size_t) bank];
+    const auto& q = proc.seq;
+    switch (page)
+    {
+        case Page::banco:
+            if (i == 1 && s.choke.load()) return rgbBlue;
+            if (i == 5 && q.mute[(size_t) bank].load()) return rgbBlue;
+            if (i == 6 && soloBank == bank) return rgbBlue;
+            if (i == 7) return rgbGreen;
+            return rgbGrey;
+        case Page::sequenza:
+            if (i == 0) return q.playing.load() ? rgbGreen : rgbGrey;
+            if (i == 1) return q.rec.load() ? rgbRed : rgbGrey;
+            if (i == 3 && q.metro.load()) return rgbBlue;
+            if (i == 4 && q.mute[(size_t) bank].load()) return rgbBlue;
+            if (i == 7) return rgbRed;
+            return rgbGrey;
+        case Page::mix:
+            if (i < 5) return q.mute[(size_t) i].load() ? rgbBlue : rgbGrey;
+            if (i == 6 && q.metro.load()) return rgbBlue;
+            if (i == 7 && soloBank == bank) return rgbBlue;
+            return rgbGrey;
+        case Page::brano:
+            if (i == 0 && proc.isPlayingOriginal()) return rgbGreen;
+            return rgbGrey;
+        case Page::esporta:
+            if (i == 1 && export432) return rgbBlue;
+            if (i == 2 && exportStems) return rgbBlue;
+            if (i == 3 && exportLoop) return rgbBlue;
+            if (i == 7) return rgbGreen;
+            return rgbGrey;
+        case Page::count: break;
+    }
+    return rgbGrey;
+}
+
 juce::Image Push2Surface::render() const
 {
     juce::Image img (juce::Image::RGB, push2::displayWidth, push2::displayHeight, true);
@@ -563,101 +847,130 @@ juce::Image Push2Surface::render() const
     g.fillAll (ui::colours::recess);
     const int colW = push2::displayWidth / 8;
     const int bank = proc.uiBank.load();
+    auto chip = [&] (juce::Rectangle<int> r, const juce::String& t, bool lit, float fh, juce::Colour litCol)
+    {
+        if (lit) { g.setColour (litCol); g.fillRect (r); g.setColour (ui::colours::chipText); }
+        else { g.setColour (ui::colours::recessEdge); g.drawRect (r); g.setColour (ui::colours::print); }
+        g.setFont (ui::Fonts::bold (fh));
+        g.drawFittedText (ui::upper (t), r.reduced (3, 0), juce::Justification::centred, 1, 0.7f);
+    };
+    auto palette = [] (int idx)
+    {
+        switch (idx)
+        {
+            case rgbBlue:  return ui::colours::ledBlue;
+            case rgbGreen: return ui::colours::ledGreen;
+            case rgbRed:   return ui::colours::ledRed;
+            default:       return ui::colours::chip;
+        }
+    };
 
-    // fila in alto: le pagine, sopra ai tasti 102-109
+    // fila in alto: i tasti 102-109 (5 pagine, ASCOLTA, METRONOMO, AIUTO)
     for (int i = 0; i < 8; ++i)
     {
-        const juce::Rectangle<int> r (i * colW + 4, 2, colW - 8, 20);
-        const auto name = i < (int) Page::count ? pageName ((Page) i) : juce::String();
-        if (name.isEmpty()) continue;
-        if (i == (int) page) { g.setColour (ui::colours::chip); g.fillRect (r); g.setColour (ui::colours::chipText); }
-        else g.setColour (ui::colours::printDim);
-        g.setFont (ui::Fonts::bold (15.f));
-        g.drawText (name, r, juce::Justification::centred, false);
+        const juce::Rectangle<int> r (i * colW + 4, 2, colW - 8, 18);
+        bool lit = i < (int) Page::count ? (i == (int) page && ! help) : i == 5 ? proc.isPlayingOriginal() : i == 6 ? proc.seq.metro.load() : help;
+        chip (r, upperLabel (i), lit, 14.f, i == 5 ? ui::colours::ledGreen : i == 6 ? ui::colours::ledBlue : ui::colours::chip);
     }
 
-    // intestazione: brano, tempo, tonalita', banco, pad scelto, trasporto
+    // intestazione: brano (o ultimo messaggio) a sinistra, tempo, tonalita', banco e pad a destra
     {
         const auto r = proc.getResult();
         const auto st = proc.getStatus();
-        juce::String left = proc.hasSong() ? proc.getSongName() : juce::String ("NESSUN BRANO: CARICA DA PAGINA BRANO");
+        juce::String left = proc.hasSong() ? proc.getSongName() : juce::String ("NESSUN BRANO: PREMI BROWSE PER CARICARE");
         if (st.busy) left = st.message + (st.progress >= 0 ? "  " + juce::String (juce::roundToInt (st.progress * 100)) + "%" : juce::String());
-        const uint32_t now = juce::Time::getMillisecondCounter();
-        if (message.isNotEmpty() && now < messageUntil) left = message;
-
+        if (message.isNotEmpty() && juce::Time::getMillisecondCounter() < messageUntil) left = message;
         g.setColour (ui::colours::print);
-        g.setFont (ui::Fonts::display (26.f));
-        g.drawText (ui::upper (left), 12, 26, 560, 30, juce::Justification::centredLeft, true);
+        g.setFont (ui::Fonts::display (24.f));
+        g.drawText (ui::upper (left), 10, 22, 520, 26, juce::Justification::centredLeft, true);
 
         juce::String right;
         right << juce::String (proc.seq.bpm.load(), 1) << " BPM";
         if (r != nullptr && ! r->key.it.empty()) right << "   " << juce::String (juce::CharPointer_UTF8 (r->key.it.c_str()));
         right << "   " << bankNames[bank];
         const int sp = selPad.load();
-        const auto& pads = r != nullptr ? r->banks[(size_t) (sp / 8)].pads : std::array<std::shared_ptr<sf::Pad>, 8> {};
-        if (r != nullptr && pads[(size_t) (sp % 8)]) right << "   PAD " << (sp % 8 + 1) << ": " << juce::String (pads[(size_t) (sp % 8)]->label);
-        g.setFont (ui::Fonts::label (18.f));
-        g.drawText (ui::upper (right), 560, 26, 388, 30, juce::Justification::centredRight, true);
+        if (r != nullptr)
+            if (const auto& pd = r->banks[(size_t) (sp / 8)].pads[(size_t) (sp % 8)]) right << "   PAD " << (sp % 8 + 1) << ": " << juce::String (pd->label);
+        g.setFont (ui::Fonts::label (17.f));
+        g.drawText (ui::upper (right), 530, 22, 420, 26, juce::Justification::centredRight, true);
 
-        // LED di trasporto
         auto led = [&] (int x, juce::Colour c, bool on, const char* t)
         {
             g.setColour (on ? c : ui::colours::ledOff);
-            g.fillEllipse ((float) x, 63.f, 8.f, 8.f);
+            g.fillEllipse ((float) x, 52.f, 8.f, 8.f);
             g.setColour (on ? ui::colours::print : ui::colours::printDim);
             g.setFont (ui::Fonts::label (13.f));
-            g.drawText (t, x + 12, 58, 70, 18, juce::Justification::centredLeft, false);
+            g.drawText (t, x + 12, 47, 70, 18, juce::Justification::centredLeft, false);
         };
-        led (12, ui::colours::ledGreen, proc.seq.playing.load(), "PLAY");
-        led (82, ui::colours::ledRed, proc.seq.rec.load(), "REC");
-        led (142, ui::colours::ledAmber, proc.seq.metro.load(), "METRO");
-        led (222, ui::colours::ledBlue, accent.load(), "ACCENT");
-        led (312, ui::colours::ledBlue, shift, "SHIFT");
+        led (10, ui::colours::ledGreen, proc.seq.playing.load(), "PLAY");
+        led (80, ui::colours::ledRed, proc.seq.rec.load(), "REC");
+        led (140, ui::colours::ledAmber, proc.seq.metro.load(), "METRO");
+        led (220, ui::colours::ledBlue, accent.load(), "ACCENT");
+        led (310, ui::colours::ledBlue, shift, "SHIFT");
+        g.setColour (ui::colours::printDim);
+        g.setFont (ui::Fonts::label (13.f));
+        g.drawText ("BATTUTA " + juce::String (shownBar + 1) + "/" + juce::String (proc.seq.bars.load()), 440, 47, 110, 18, juce::Justification::centredRight, false);
 
-        // posizione nel sequencer: 16 tacche della battuta mostrata
         const int cur = proc.seqEngine.stepUi.load();
         for (int k = 0; k < 16; ++k)
         {
             const int step = shownBar * 16 + k;
-            const bool on = proc.seq.get (sp, step), here = cur == step;
+            const bool on = proc.seq.get (sp, step), here = cur == step && proc.seq.playing.load();
             g.setColour (here ? ui::colours::ledGreen : on ? ui::colours::ledBlue : ui::colours::ledOff);
-            g.fillRect (560 + k * 24, 62, 20, 10);
+            g.fillRect (566 + k * 24, 51, 20, 10);
         }
     }
 
-    // linea incisa
     g.setColour (ui::colours::recessEdge);
-    g.drawHorizontalLine (80, 8.f, (float) push2::displayWidth - 8.f);
+    g.drawHorizontalLine (66, 8.f, (float) push2::displayWidth - 8.f);
 
-    // otto colonne: parametri dei rotativi
-    const auto c = cells();
-    for (int i = 0; i < 8; ++i)
+    if (help)
     {
-        if (c[(size_t) i].name.isEmpty()) continue;
-        const int x = i * colW;
-        g.setColour (ui::colours::printDim);
-        g.setFont (ui::Fonts::label (14.f));
-        g.drawText (ui::upper (c[(size_t) i].name), x + 6, 84, colW - 12, 16, juce::Justification::centred, true);
+        static const char* lines[] = {
+            "PAD RIGHE 1-5: I 40 CAMPIONI   RIGHE 6-7: I 16 PASSI DEL PAD SCELTO   RIGA 8: COMANDI DELLA PAGINA",
+            "TASTI SOPRA I PAD: BANCHI 1-5, BATTUTA, PANIC   SELECT + PAD: SCEGLIE SENZA SUONARE",
+            "DELETE + PAD O BANCO: CANCELLA I PASSI   SHIFT + ROTATIVO: PIANO   USER: PUSH A LIVE E RITORNO" };
         g.setColour (ui::colours::print);
-        g.setFont (ui::Fonts::display (26.f));
-        g.drawFittedText (ui::upper (c[(size_t) i].value), x + 4, 100, colW - 8, 30, juce::Justification::centred, 1, 0.6f);
+        g.setFont (ui::Fonts::label (14.f));
+        for (int k = 0; k < 3; ++k) g.drawFittedText (lines[k], 12, 69 + k * 14, 936, 14, juce::Justification::centredLeft, 1, 0.8f);
+    }
+    else
+    {
+        // otto colonne: i valori dei rotativi
+        const auto c = cells();
+        for (int i = 0; i < 8; ++i)
+        {
+            if (c[(size_t) i].name.isEmpty()) continue;
+            const int x = i * colW;
+            g.setColour (ui::colours::printDim);
+            g.setFont (ui::Fonts::label (13.f));
+            g.drawText (ui::upper (c[(size_t) i].name), x + 6, 68, colW - 12, 14, juce::Justification::centred, true);
+            g.setColour (ui::colours::print);
+            g.setFont (ui::Fonts::display (24.f));
+            g.drawFittedText (ui::upper (c[(size_t) i].value), x + 4, 82, colW - 8, 24, juce::Justification::centred, 1, 0.6f);
+        }
     }
 
-    // fila in basso: i tasti 20-27 della pagina
+    // riga 8 dei pad: i comandi della pagina, con un quadratino del colore del pad
+    g.setColour (ui::colours::printDim);
     for (int i = 0; i < 8; ++i)
     {
-        const auto t = lowerLabel (page, i);
-        if (t.isEmpty()) continue;
+        const juce::Rectangle<int> r (i * colW + 4, 112, colW - 8, 20);
+        const int col = rowColour (i);
+        g.setColour (ui::colours::recessEdge);
+        g.drawRect (r);
+        g.setColour (col == rgbGrey ? ui::colours::printDim : palette (col));
+        g.fillRect (r.getX() + 5, r.getCentreY() - 3, 7, 7);
+        g.setColour (ui::colours::print);
+        g.setFont (ui::Fonts::bold (13.f));
+        g.drawFittedText (ui::upper (rowLabel (page, i)), r.withTrimmedLeft (14).reduced (2, 0), juce::Justification::centred, 1, 0.7f);
+    }
+
+    // fila in basso: i tasti sopra la griglia (banchi, battuta, PANIC)
+    for (int i = 0; i < 8; ++i)
+    {
         const juce::Rectangle<int> r (i * colW + 4, 138, colW - 8, 20);
-        bool lit = false;
-        if (page == Page::banco && i < 5) lit = i == bank;
-        if (page == Page::sequenza) lit = (i == 0 && proc.seq.playing.load()) || (i == 1 && proc.seq.rec.load()) || (i == 3 && proc.seq.metro.load()) || (i == 4 && proc.seq.mute[(size_t) bank].load());
-        if (page == Page::mix && i < 5) lit = proc.seq.mute[(size_t) i].load();
-        if (page == Page::brano && i == 0) lit = proc.isPlayingOriginal();
-        if (lit) { g.setColour (ui::colours::chip); g.fillRect (r); g.setColour (ui::colours::chipText); }
-        else { g.setColour (ui::colours::recessEdge); g.drawRect (r); g.setColour (ui::colours::print); }
-        g.setFont (ui::Fonts::bold (14.f));
-        g.drawText (ui::upper (t), r, juce::Justification::centred, false);
+        chip (r, lowerLabel (i), i < 5 && i == bank, 14.f, ui::colours::ledBlue);
     }
     return img;
 }
@@ -674,55 +987,68 @@ void Push2Surface::setLed (int number, bool isCC, int value, bool force)
 
 void Push2Surface::updateLeds (bool force)
 {
-    if (! sender) return;
+    if (! sender || suspended.load()) return;
     const int bank = proc.uiBank.load();
+    const auto r = proc.getResult();
     auto rgbBtn = [&] (int cc, int colour) { setLed (cc, true, colour, force); };
-    auto whiteBtn = [&] (int cc, bool on, bool available = true) { setLed (cc, true, ! available ? whiteOff : on ? whiteOn : whiteDim, force); };
+    auto whiteBtn = [&] (int cc, bool on) { setLed (cc, true, on ? whiteOn : whiteDim, force); };
 
+    // sopra il display: pagine, ASCOLTA, METRONOMO, AIUTO
     for (int i = 0; i < 8; ++i)
     {
-        rgbBtn (upperRow + i, i < (int) Page::count ? (i == (int) page ? rgbWhite : rgbDark) : rgbOff);
-        int col = lowerLabel (page, i).isEmpty() ? rgbOff : rgbDark;
-        if (page == Page::banco && i < 5 && i == bank) col = rgbBlue;
-        if (page == Page::sequenza && ((i == 0 && proc.seq.playing.load()) || (i == 3 && proc.seq.metro.load()))) col = rgbGreen;
-        if (page == Page::sequenza && i == 1 && proc.seq.rec.load()) col = rgbRed;
-        if (page == Page::sequenza && i == 4 && proc.seq.mute[(size_t) bank].load()) col = rgbBlue;
-        if (page == Page::mix && i < 5 && proc.seq.mute[(size_t) i].load()) col = rgbBlue;
-        if (page == Page::mix && i == 7) col = rgbRed;
-        if (page == Page::brano && i == 0 && proc.isPlayingOriginal()) col = rgbGreen;
-        if (page == Page::esporta && i == 7) col = rgbGreen;
-        rgbBtn (lowerRow + i, col);
+        int col = rgbDark;
+        if (i < (int) Page::count) col = i == (int) page && ! help ? rgbWhite : rgbDark;
+        else if (i == 5) col = proc.isPlayingOriginal() ? rgbGreen : rgbDark;
+        else if (i == 6) col = proc.seq.metro.load() ? rgbBlue : rgbDark;
+        else col = help ? rgbWhite : rgbDark;
+        rgbBtn (upperRow + i, col);
     }
+    // sopra la griglia: banchi (blu quello mostrato, grigio quelli con campioni), battuta, PANIC
+    for (int i = 0; i < 5; ++i)
+    {
+        bool has = false;
+        if (r != nullptr) for (auto& pd : r->banks[(size_t) i].pads) if (pd) has = true;
+        rgbBtn (lowerRow + i, i == bank ? rgbBlue : has ? rgbGrey : rgbDark);
+    }
+    rgbBtn (lowerRow + 5, shownBar > 0 ? rgbGrey : rgbDark);
+    rgbBtn (lowerRow + 6, shownBar < proc.seq.bars.load() - 1 ? rgbGrey : rgbDark);
+    rgbBtn (lowerRow + 7, rgbRed);
+
+    // colonna delle quantizzazioni: tutte accese, blu quella in uso
     const int q = proc.seq.quant.load();
     for (int k = 0; k < 8; ++k)
     {
         const int cc = scene + k;
-        const bool usable = cc == 36 || cc == 38 || cc == 40;
-        const bool on = (cc == 40 && q == 1) || (cc == 38 && q == 2) || (cc == 36 && q == 4);
-        rgbBtn (cc, ! usable ? rgbOff : on ? rgbBlue : rgbDark);
+        const bool exact = (cc == 40 && q == 1) || (cc == 38 && q == 2) || (cc == 36 && q == 4);
+        rgbBtn (cc, exact ? rgbBlue : rgbDark);
     }
-    rgbBtn (play, proc.seq.playing.load() ? rgbGreen : rgbDark);
-    rgbBtn (record, proc.seq.rec.load() ? rgbRed : rgbDark);
-    rgbBtn (stop, rgbDark);
-    rgbBtn (automate, rgbDark);
-    rgbBtn (mute, proc.seq.mute[(size_t) bank].load() ? rgbBlue : rgbDark);
-    rgbBtn (solo, soloBank == bank ? rgbBlue : rgbDark);
+    rgbBtn (play, proc.seq.playing.load() ? rgbGreen : rgbGrey);
+    rgbBtn (record, proc.seq.rec.load() ? rgbRed : rgbGrey);
+    rgbBtn (stop, rgbGrey);
+    rgbBtn (automate, rgbGrey);
+    rgbBtn (mute, proc.seq.mute[(size_t) bank].load() ? rgbBlue : rgbGrey);
+    rgbBtn (solo, soloBank == bank ? rgbBlue : rgbGrey);
 
+    // tasti bianchi: tutti accesi piano, pieni quando attivi
     whiteBtn (metronome, proc.seq.metro.load());
     whiteBtn (accentBtn, accent.load());
     whiteBtn (shiftBtn, shift);
     whiteBtn (selectBtn, select.load());
     whiteBtn (deleteBtn, del.load());
     whiteBtn (undoBtn, hasUndo);
+    whiteBtn (user, true);
+    whiteBtn (device, page == Page::banco && ! help);
+    whiteBtn (note, page == Page::banco && ! help);
+    whiteBtn (clip, page == Page::sequenza && ! help);
+    whiteBtn (session, page == Page::sequenza && ! help);
+    whiteBtn (mix, page == Page::mix && ! help);
+    whiteBtn (master, page == Page::brano && ! help);
+    whiteBtn (setup, page == Page::esporta && ! help);
     for (int cc : { (int) tapTempo, (int) arrowUp, (int) arrowDown, (int) arrowLeft, (int) arrowRight, (int) pageLeft, (int) pageRight,
                     (int) octaveUp, (int) octaveDown, (int) doubleLoop, (int) quantize, (int) duplicate, (int) newBtn,
-                    (int) fixedLength, (int) convert, (int) browse, (int) addTrack, (int) addDevice, (int) device,
-                    (int) note, (int) clip, (int) session, (int) mix, (int) master, (int) setup, (int) layout,
+                    (int) fixedLength, (int) convert, (int) browse, (int) addTrack, (int) addDevice, (int) layout,
                     (int) repeat, (int) scale })
         whiteBtn (cc, false);
-    whiteBtn (device, page == Page::banco);
-    whiteBtn (clip, page == Page::sequenza);
-    whiteBtn (mix, page == Page::mix);
 
     // righe 6-7 dei pad: i 16 passi della battuta mostrata per il pad scelto
     const int sp = selPad.load(), cur = proc.seqEngine.stepUi.load();
@@ -734,15 +1060,15 @@ void Push2Surface::updateLeds (bool force)
         if (step == cur && proc.seq.playing.load()) col = rgbGreen;
         setLed (76 + k, false, col, force);
     }
-    setLed (97, false, rgbOff, force);
-    setLed (98, false, shownBar > 0 ? rgbWhite : rgbDark, force);
-    setLed (99, false, shownBar < proc.seq.bars.load() - 1 ? rgbWhite : rgbDark, force);
+    // riga 8: i comandi della pagina
+    for (int i = 0; i < 8; ++i) setLed (92 + i, false, rowColour (i), force);
 }
 
 void Push2Surface::tick()
 {
     processQueued();
     if (! sender) return;
+    if (intro.load()) { tickIntro(); return; }
     const bool force = --refreshCountdown <= 0;
     if (force) refreshCountdown = 125;   // ogni 5 s rimanda tutto
     updateLeds (force);
