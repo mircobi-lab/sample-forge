@@ -110,3 +110,9 @@ juce_add_console_app(sf_controller_test PRODUCT_NAME "sf_controller_test")
 target_sources(sf_controller_test PRIVATE tests/controller_test.cpp Source/ControllerLeds.cpp)
 target_link_libraries(sf_controller_test PRIVATE
     juce::juce_audio_devices juce::juce_events juce::juce_core juce::juce_recommended_config_flags)
+
+# Prova colori del Push 2 (richiede il controller collegato)
+juce_add_console_app(sf_push_colour_test PRODUCT_NAME "sf_push_colour_test")
+target_sources(sf_push_colour_test PRIVATE tests/push_colour_test.cpp)
+target_link_libraries(sf_push_colour_test PRIVATE
+    juce::juce_audio_devices juce::juce_events juce::juce_core juce::juce_recommended_config_flags)
