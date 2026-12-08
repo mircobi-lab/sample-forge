@@ -1,6 +1,7 @@
 // Test della mappatura dei controller (LED e ingressi). Nessun hardware richiesto.
 #include "../Source/ControllerLeds.h"
 #include <set>
+#include <cstring>
 
 namespace
 {
@@ -70,6 +71,13 @@ int main()
 
     // 6. Note attese per tipo di controller
     check (ControllerLeds::padNote (Kind::push, 0, 0) == 36, "Push pad 0 = nota 36 (in basso a sinistra)");
+    {
+        const auto user = juce::MidiMessage::createSysExMessage (ControllerLeds::pushModeSysEx (1).data(), 7);
+        const uint8_t want[] = { 0xF0, 0x00, 0x21, 0x1D, 0x01, 0x01, 0x0A, 0x01, 0xF7 };
+        check (user.getRawDataSize() == 9 && std::memcmp (user.getRawData(), want, 9) == 0,
+               "Push 2: SysEx modalita' User = F0 00 21 1D 01 01 0A 01 F7 (manuale Ableton)");
+        check (ControllerLeds::pushModeSysEx (0).back() == 0x00, "Push 2: ritorno in modalita' Live = 0A 00");
+    }
     check (ControllerLeds::padNote (Kind::push, 39, 0) == 75, "Push pad 39 = nota 75");
     check (ControllerLeds::padNote (Kind::launchpadMk3, 0, 0) == 11, "Launchpad MK3 pad 0 = nota 11");
     check (ControllerLeds::padNote (Kind::launchpadMk3, 39, 0) == 58, "Launchpad MK3 pad 39 = nota 58");

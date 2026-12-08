@@ -1,7 +1,7 @@
 // Sample Forge · MBStudio91 — LED dei pad sui controller (Push 2/3, Launchpad, Launchkey)
 //
 // Scrive i LED sulla porta MIDI OUT del controller e legge pad e tasti banco dalla porta IN.
-// Per Push 2 la lettura dei pad non serve qui: arrivano gia' come note MIDI normali.
+// Push 2: all'apertura passa in modalita' User via SysEx e legge i pad dalla porta User.
 // I LED si rimandano tutti ogni 5 s e, nel resto del tempo, solo i cambi.
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <vector>
 
 class ControllerLeds : private juce::Timer, private juce::MidiInputCallback
 {
@@ -37,6 +38,7 @@ public:
     /** True se questa nota e' appena arrivata da un controller che Sample Forge gestisce:
         il processore la salta, cosi' un pad non suona due volte (una dal controller, una dalla porta MIDI). */
     bool claimedRecently (int note) const;
+    static std::vector<uint8_t> pushModeSysEx (int mode);   // 0 = Live, 1 = User, 2 = Dual
 
     // ---- traduzione (statiche, usate anche dai test)
     static Kind detect (const juce::String& portName);

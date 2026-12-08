@@ -3,6 +3,9 @@
 // Fonti (manuali dei costruttori):
 //  - Push 2: Ableton "Push 2 MIDI and Display Interface Manual" (github.com/Ableton/push-interface):
 //    pad = note 36 (in basso a sinistra) ... 99 (in alto a destra), colore = velocity (indice tavolozza).
+//    All'accensione il Push 2 e' in modalita' Live e ignora le note sulla porta User: si passa in User
+//    con il SysEx "Set MIDI Mode" F0 00 21 1D 01 01 0A 01 F7 (0 = Live, 1 = User, 2 = Dual).
+//    In User le note dei pad escono dalla porta User. Alla chiusura si torna in Live (0A 00).
 //    Tavolozza predefinita (tabella "Default Color Palettes" del manuale): 122 bianco, 123 grigio chiaro,
 //    124 grigio scuro, 125 blu, 126 verde, 127 rosso. L'ambra non e' nella tabella: per il latch si usa 127.
 //  - Launchpad Mini MK3: Programmer's Reference. Modo Programmer F0 00 20 29 02 0D 0E 01 F7,
@@ -224,9 +227,9 @@ void ControllerLeds::open (Kind k, const juce::MidiDeviceInfo& outInfo)
     kind = k; outId = outInfo.identifier; deviceName = kindName (k);
     sent.fill (-1);
 
-    // Ingresso: stesso controller, porta IN con lo stesso riconoscimento. Push 2 non passa di qui.
-    if (k != Kind::push)
-        for (auto& d : juce::MidiInput::getAvailableDevices())
+    // Ingresso: stesso controller, porta IN con lo stesso riconoscimento.
+    // Push 2: in modalita' User i pad arrivano sulla porta User, che qui viene letta direttamente.
+    for (auto& d : juce::MidiInput::getAvailableDevices())
             if (detect (d.name) == k)
             {
                 in = juce::MidiInput::openDevice (d.identifier, this);
@@ -277,7 +280,12 @@ void ControllerLeds::sendModeOn()
             out->sendMessageNow (juce::MidiMessage::noteOn (16, 12, (juce::uint8) 127));  // InControl
             break;
         case Kind::push:
-        case Kind::none: default: break;   // Push: l'utente preme USER
+        {
+            const auto user = pushModeSysEx (1);
+            out->sendMessageNow (juce::MidiMessage::createSysExMessage (user.data(), (int) user.size()));
+            break;
+        }
+        case Kind::none: default: break;
     }
 }
 
@@ -301,6 +309,11 @@ void ControllerLeds::sendModeOff()
             out->sendMessageNow (juce::MidiMessage::noteOn (16, 12, (juce::uint8) 0));
             break;
         case Kind::push:
+        {
+            const auto live = pushModeSysEx (0);
+            out->sendMessageNow (juce::MidiMessage::createSysExMessage (live.data(), (int) live.size()));
+            break;
+        }
         case Kind::none: default: break;
     }
 }
@@ -355,6 +368,12 @@ void ControllerLeds::refresh (bool force)
     sendNotes (changes);
 }
 
+
+// Corpo del SysEx "Set MIDI Mode" del Push 2, senza F0/F7 (li aggiunge createSysExMessage).
+std::vector<uint8_t> ControllerLeds::pushModeSysEx (int mode)
+{
+    return { 0x00, 0x21, 0x1D, 0x01, 0x01, 0x0A, (uint8_t) juce::jlimit (0, 2, mode) };
+}
 
 bool ControllerLeds::claimedRecently (int note) const
 {
