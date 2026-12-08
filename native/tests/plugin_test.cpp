@@ -172,6 +172,33 @@ int main (int argc, char** argv)
             for (int y = 0; y < 160; y += 2) for (int x = 0; x < 960; x += 2) if (late.getPixelAt (x, y).getBrightness() > 0.8f) ++white;
             check (white > 800, "Push: a fine animazione restano logo e invito (" + juce::String (white) + " punti bianchi)");
         }
+        // uscita: un Push finto registra cosa riceve
+        {
+           #ifndef _WIN32
+            ::setenv ("SF_NO_PUSH_DISPLAY", "1", 1);
+           #endif
+            Push2Surface exitSurf (demo);
+            std::vector<juce::MidiMessage> got;
+            exitSurf.attach ([&] (const juce::MidiMessage& m) { got.push_back (m); });
+            for (int i = 1; i <= 16; ++i)
+            {
+                const uint8_t rep[] = { 0x00, 0x21, 0x1D, 0x01, 0x01, 0x04, (uint8_t) i, 10, 0, 20, 0, 30, 0, 40, 0 };
+                exitSurf.handleMidi (juce::MidiMessage::createSysExMessage (rep, (int) sizeof (rep)));
+            }
+            exitSurf.tick();   // tavolozza blu dell'animazione
+            got.clear();
+            exitSurf.detach();
+            bool live = false, ledsOff = false, palette = false;
+            for (auto& m : got)
+            {
+                if (m.isSysEx() && m.getSysExDataSize() == 7 && m.getSysExData()[5] == 0x0A && m.getSysExData()[6] == 0) live = true;
+                if (m.isController() && m.getControllerNumber() == 85 && m.getControllerValue() == 0) ledsOff = true;
+                if (m.isSysEx() && m.getSysExDataSize() == 15 && m.getSysExData()[5] == 0x03 && m.getSysExData()[7] == 10 && m.getSysExData()[9] == 20) palette = true;
+            }
+            check (ledsOff, "Push uscita: tasti spenti");
+            check (palette, "Push uscita: tavolozza rimessa ai valori letti all'avvio");
+            check (live, "Push uscita: modalita' Live (F0 00 21 1D 01 01 0A 00 F7)");
+        }
         if (auto shot = juce::SystemStats::getEnvironmentVariable ("SF_PUSH_SHOT", {}); shot.isNotEmpty())
             for (double t : { 0.25, 0.6, 1.0, 2.4 })
             {

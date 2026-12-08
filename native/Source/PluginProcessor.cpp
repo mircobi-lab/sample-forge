@@ -70,7 +70,8 @@ SampleForgeProcessor::SampleForgeProcessor()
     push = std::make_unique<Push2Surface> (*this);
     h.pushConnected = [this] (bool on)
     {
-        if (on) push->attach ([this] (const juce::MidiMessage& m) { if (leds != nullptr) leds->send (m); });
+        // puntatore diretto: alla chiusura leds viene staccato prima che il pannello mandi i suoi ultimi messaggi
+        if (on) { auto* out = leds.get(); push->attach ([out] (const juce::MidiMessage& m) { if (out != nullptr) out->send (m); }); }
         else push->detach();
     };
     h.pushMidi = [this] (const juce::MidiMessage& m) { push->handleMidi (m); };
@@ -100,6 +101,7 @@ ControllerLeds::PadState SampleForgeProcessor::padState (int pad) const
 SampleForgeProcessor::~SampleForgeProcessor()
 {
     cancel = true;
+    if (push != nullptr) push->detach();   // luci spente, tavolozza e modalita' Live, poi reset USB del display
     leds.reset();
     stopThread (10000);
     cancelPendingUpdate();

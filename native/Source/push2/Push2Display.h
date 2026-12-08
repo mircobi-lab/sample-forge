@@ -4,6 +4,7 @@
 #include <juce_graphics/juce_graphics.h>
 
 #include <atomic>
+#include <functional>
 #include <vector>
 
 struct libusb_context;
@@ -32,6 +33,8 @@ public:
     juce::String getLastError() const;
     /** All'uscita: niente frame nero, azzera la connessione USB cosi' il Push riparte da solo. */
     void setResetOnClose (bool r) noexcept { resetOnClose = r; }
+    /** Riceve le righe del registro (stato del display, esito del reset). */
+    std::function<void (const juce::String&)> onLog;
 
 private:
     void run() override;

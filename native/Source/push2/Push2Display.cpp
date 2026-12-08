@@ -33,10 +33,16 @@ Push2Display::~Push2Display()
         // Sample Forge chiude: libera il display e azzera la connessione USB, cosi' il Push
         // riparte come appena collegato invece di restare sull'ultima immagine.
         libusb_release_interface (handle, push2::displayInterface);
-        libusb_reset_device (handle);
+        const int r = libusb_reset_device (handle);
+        // NOT_FOUND = il Push si e' ripresentato come nuovo dispositivo: anche questo e' un reset riuscito
+        if (onLog) onLog (juce::String ("reset USB del display: ") + libusb_error_name (r)
+                          + (r == LIBUSB_SUCCESS || r == LIBUSB_ERROR_NOT_FOUND ? " (riuscito)" : " (non riuscito)"));
         libusb_close (handle);
         handle = nullptr;
     }
+    else if (resetOnClose && onLog)
+        onLog (state.load() == State::busy ? "reset USB saltato: display occupato da un altro programma (" + lastError + ")"
+                                           : juce::String ("reset USB saltato: display mai collegato"));
     else if (handle != nullptr || socket.isConnected())
     {
         // Lascia il display nero invece dell'ultima immagine

@@ -57,6 +57,24 @@ juce::String onOff (bool b) { return b ? u8 ("S\xc3\x8c") : juce::String ("NO");
 }
 
 //==============================================================================
+void Push2Surface::log (const juce::String& line)
+{
+    auto f = juce::FileLogger::getSystemLogFileFolder().getChildFile ("MBStudio91").getChildFile ("SampleForge-Push2.log");
+    f.getParentDirectory().createDirectory();
+    if (f.getSize() > 200000) f.deleteFile();   // il registro resta piccolo
+    f.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S  ") + line + "\n", false, false, "\n");
+}
+
+void Push2Surface::watchDisplay()
+{
+    if (display == nullptr) return;
+    const int st = (int) display->getState();
+    if (st == lastDisplayState) return;
+    lastDisplayState = st;
+    static const char* names[] = { "display: cerco il Push", "display: occupato da un altro programma", "display: collegato", "display: simulatore" };
+    log (juce::String (names[juce::jlimit (0, 3, st)]) + (st == 1 ? " (" + display->getLastError() + ")" : juce::String()));
+}
+
 Push2Surface::Push2Surface (SampleForgeProcessor& p) : proc (p) { ledSent.fill (-1); }
 Push2Surface::~Push2Surface() { detach(); }
 
@@ -71,8 +89,13 @@ void Push2Surface::attach (std::function<void (const juce::MidiMessage&)> send)
         const auto strip = push2::setTouchStripConfig (push2::stripPitchBend);
         sender (juce::MidiMessage::createSysExMessage (strip.data() + 1, (int) strip.size() - 2));
     }
+    log ("Push collegato: modalita' User");
+    lastDisplayState = -1;
     if (display == nullptr && juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_DISPLAY", {}).isEmpty())
+    {
         display = std::make_unique<Push2Display>();
+        display->onLog = [] (const juce::String& s) { log (s); };
+    }
     if (juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_INTRO", {}).isEmpty()) startIntro();
     else updateLeds (true);
 }
@@ -87,8 +110,10 @@ void Push2Surface::detach()
         restorePalette();
         const auto live = push2::setMidiMode (push2::midiModeLive);
         sender (juce::MidiMessage::createSysExMessage (live.data() + 1, (int) live.size() - 2));
-        juce::Thread::sleep (40);   // lascia uscire i messaggi prima di azzerare l'USB
+        juce::Thread::sleep (100);  // lascia uscire i messaggi prima di azzerare l'USB
+        log ("uscita: luci spente, tavolozza di fabbrica, modalita' Live");
     }
+    else if (display != nullptr) log ("uscita: nessuna porta MIDI, messaggi non mandati");
     sender = nullptr;
     if (display != nullptr) display->setResetOnClose (true);
     display.reset();   // libera il display e azzera l'USB: il Push riparte da solo
@@ -462,7 +487,11 @@ void Push2Surface::toggleUser()
         const auto usr = push2::setMidiMode (push2::midiModeUser);
         sender (juce::MidiMessage::createSysExMessage (usr.data() + 1, (int) usr.size() - 2));
         suspended = false;
-        if (juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_DISPLAY", {}).isEmpty()) display = std::make_unique<Push2Display>();
+        if (juce::SystemStats::getEnvironmentVariable ("SF_NO_PUSH_DISPLAY", {}).isEmpty())
+        {
+            display = std::make_unique<Push2Display>();
+            display->onLog = [] (const juce::String& s) { log (s); };
+        }
         updateLeds (true);
         flash ("PUSH DI NUOVO A SAMPLE FORGE");
     }
@@ -1068,6 +1097,7 @@ void Push2Surface::tick()
 {
     processQueued();
     if (! sender) return;
+    watchDisplay();
     if (intro.load()) { tickIntro(); return; }
     const bool force = --refreshCountdown <= 0;
     if (force) refreshCountdown = 125;   // ogni 5 s rimanda tutto

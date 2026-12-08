@@ -117,6 +117,12 @@ private:
     void setBluePalette();
     void restorePalette();
     void parseSysEx (const juce::MidiMessage&);
+    void watchDisplay();
+    int lastDisplayState = -1;
+public:
+    /** Registro in ~/Library/Logs/MBStudio91/SampleForge-Push2.log (Mac). */
+    static void log (const juce::String&);
+private:
     std::atomic<bool> suspended { false };   // Push restituito ad Ableton Live con il tasto User
     std::atomic<bool> select { false }, del { false };   // letti anche dal thread MIDI
     int shownBar = 0;
