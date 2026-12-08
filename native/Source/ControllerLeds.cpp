@@ -3,8 +3,8 @@
 // Fonti (manuali dei costruttori):
 //  - Push 2: Ableton "Push 2 MIDI and Display Interface Manual" (github.com/Ableton/push-interface):
 //    pad = note 36 (in basso a sinistra) ... 99 (in alto a destra), colore = velocity (indice tavolozza).
-//    Tavolozza usata qui: 127 = rosso (verificato dall'esempio della libreria node-ableton-push2);
-//    gli altri indici (124-126) sono da verificare sulla tabella colori del manuale.
+//    Tavolozza predefinita (tabella "Default Color Palettes" del manuale): 122 bianco, 123 grigio chiaro,
+//    124 grigio scuro, 125 blu, 126 verde, 127 rosso. L'ambra non e' nella tabella: per il latch si usa 127.
 //  - Launchpad Mini MK3: Programmer's Reference. Modo Programmer F0 00 20 29 02 0D 0E 01 F7,
 //    ritorno a Live ... 0E 00 F7; pad = 10 x riga + colonna (11 in basso a sinistra);
 //    colore RGB con SysEx F0 00 20 29 02 0D 03 (03 led r g b)... F7, valori 0-127.
@@ -127,7 +127,7 @@ int ControllerLeds::paletteValue (Kind k, Col c)
     {
         case Kind::push:
         {
-            static const int v[] = { 0, 124, 125, 126, 127 };   // 124-126 da verificare
+            static const int v[] = { 0, 124, 125, 126, 127 };   // spento, grigio scuro, blu, verde, rosso (manuale Ableton)
             return v[(int) c];
         }
         case Kind::launchpadClassic:
