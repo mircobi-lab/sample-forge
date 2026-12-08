@@ -198,6 +198,7 @@ void ControllerLeds::timerCallback()
         const bool force = --refreshCountdown <= 0;
         if (force) refreshCountdown = 125;                  // ogni 5 s rimanda tutto (controller ricollegato)
         refresh (force);
+        if (kind == Kind::push && host.pushTick) host.pushTick();
     }
 }
 
@@ -239,11 +240,13 @@ void ControllerLeds::open (Kind k, const juce::MidiDeviceInfo& outInfo)
 
     sendModeOn();
     refresh (true);
+    if (k == Kind::push && host.pushConnected) host.pushConnected (true);
 }
 
 void ControllerLeds::close()
 {
     if (in != nullptr) { in->stop(); in.reset(); }
+    if (kind == Kind::push && host.pushConnected) host.pushConnected (false);   // spegne tasti e display
     if (out != nullptr)
     {
         std::vector<std::pair<int, Col>> offs;
@@ -384,6 +387,12 @@ bool ControllerLeds::claimedRecently (int note) const
 
 void ControllerLeds::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
 {
+    if (kind == Kind::push && host.pushMidi)
+    {
+        if (m.isNoteOnOrOff()) claimedAt[(size_t) m.getNoteNumber()] = juce::Time::getMillisecondCounter() + 1;
+        host.pushMidi (m);
+        return;
+    }
     if (! (m.isNoteOn() || m.isNoteOff())) return;
     const int code = decodeInput (kind, m.getNoteNumber(), host.currentBank ? host.currentBank() : 0);
     if (code == -100) return;

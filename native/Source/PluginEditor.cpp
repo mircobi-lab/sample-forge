@@ -182,6 +182,7 @@ SampleForgeEditor::SampleForgeEditor (SampleForgeProcessor& p) : AudioProcessorE
     panicBtn.getProperties().set ("led", true); panicBtn.getProperties().set ("ledColour", "ffff3b30");
     panicBtn.setTooltip ("Ferma subito tutti i suoni");
     loadBtn.onClick = [this] { chooseFiles(); };
+    proc.onRequestLoad = [this] { chooseFiles(); };   // tasto CARICA sul Push 2
     loadBtn.setTooltip ("Carica un brano (mp3, wav, aiff, flac) oppure tutti gli stem insieme");
     panicBtn.onClick = [this] { proc.requestPanic(); panicFlash = 15; heldKeys.clear(); };
     origBtn.getProperties().set ("led", true);
@@ -334,6 +335,7 @@ SampleForgeEditor::SampleForgeEditor (SampleForgeProcessor& p) : AudioProcessorE
 
 SampleForgeEditor::~SampleForgeEditor()
 {
+    proc.onRequestLoad = nullptr;
     proc.onStateChanged = nullptr; proc.onToast = nullptr;
     setLookAndFeel (nullptr);
 }

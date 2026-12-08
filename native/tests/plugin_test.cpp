@@ -109,6 +109,52 @@ int main (int argc, char** argv)
         check (dr != nullptr && demo.getSongName().startsWith ("Brano di prova"), "brano di prova analizzato: " + demo.getStatus().message);
         if (dr != nullptr)
             check (std::abs (dr->bpm - 112.0) < 1.0, "BPM del brano di prova " + juce::String (dr->bpm) + " (atteso 112), tonalita' " + juce::String (dr->key.name));
+
+        // Push 2 come pannello (senza hardware: i messaggi arrivano come dalla porta User)
+        Push2Surface surf (demo);
+        auto send = [&] (const juce::MidiMessage& m) { surf.handleMidi (m); surf.processQueued(); };
+        auto cc = [&] (int n, int v) { send (juce::MidiMessage::controllerEvent (1, n, v)); };
+        send (juce::MidiMessage::noteOn (1, 36 + 8 + 3, (juce::uint8) 100));
+        send (juce::MidiMessage::noteOff (1, 36 + 8 + 3));
+        check (surf.getSelectedPad() == 11, "Push: il pad suonato diventa il pad scelto (banco 2, pad 4)");
+        for (auto& st : demo.seq.steps) st = 0;
+        send (juce::MidiMessage::noteOn (1, 76 + 4, (juce::uint8) 100));
+        check (demo.seq.get (11, 4), "Push: riga 6 dei pad = passi; il passo 5 del pad scelto si accende");
+        cc (119, 127); cc (119, 0);
+        check (! demo.seq.get (11, 4), "Push: Undo toglie il passo appena messo");
+        cc (103, 127); cc (103, 0);
+        check (surf.getPage() == Push2Surface::Page::sequenza, "Push: tasto 2 sopra il display = pagina SEQUENZA");
+        cc (85, 127); cc (85, 0);
+        check (demo.seq.playing.load(), "Push: Play fa partire la sequenza");
+        cc (29, 127); cc (29, 0);
+        check (! demo.seq.playing.load(), "Push: Stop la ferma");
+        const float bpm0 = demo.seq.bpm.load();
+        cc (14, 4);
+        check (demo.seq.bpm.load() > bpm0, "Push: rotativo Tempo alza il BPM");
+        cc (102, 127); cc (102, 0);
+        demo.uiBank = 0;
+        const float v0 = demo.sampler.settings[0].vol.load();
+        cc (71, 127);   // un passo indietro
+        check (demo.sampler.settings[0].vol.load() < v0, "Push: primo rotativo in pagina BANCO = volume del banco");
+        cc (46, 127); cc (46, 0);
+        check (demo.uiBank.load() == 1, "Push: freccia su = banco successivo");
+        cc (79, 3);
+        check (demo.masterGain.load() > 1.f, "Push: rotativo Master = volume generale");
+        demo.masterGain = 1.f;
+        const auto img = surf.render();
+        check (img.getWidth() == 960 && img.getHeight() == 160, "Push: immagine del display 960x160");
+        int lit = 0;
+        for (int y = 0; y < 160; y += 2) for (int x = 0; x < 960; x += 2) if (img.getPixelAt (x, y).getBrightness() > 0.5f) ++lit;
+        check (lit > 500, "Push: il display ha scritte (" + juce::String (lit) + " punti chiari)");
+        if (auto shot = juce::SystemStats::getEnvironmentVariable ("SF_PUSH_SHOT", {}); shot.isNotEmpty())
+            for (int pg = 0; pg < 5; ++pg)
+            {
+                cc (102 + pg, 127); cc (102 + pg, 0);
+                juce::File f (shot + "-" + juce::String (pg + 1) + ".png");
+                f.deleteFile();
+                juce::FileOutputStream os (f);
+                juce::PNGImageFormat().writeImageToStream (surf.render(), os);
+            }
     }
     std::printf (failures ? "ESITO: FALLITO (%d)\n" : "ESITO: OK\n", failures);
     return failures ? 1 : 0;

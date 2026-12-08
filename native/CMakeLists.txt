@@ -41,6 +41,21 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+# libusb: solo per il display del Push 2, compilata statica dentro il plugin (come in Old Machine Rebirth)
+include(FetchContent)
+set(LIBUSB_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LIBUSB_INSTALL_TARGETS OFF CACHE BOOL "" FORCE)
+set(LIBUSB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LIBUSB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(LIBUSB_ENABLE_UDEV OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(libusb
+    GIT_REPOSITORY https://github.com/libusb/libusb-cmake.git
+    GIT_TAG        v1.0.30-0
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(libusb)
+set_target_properties(usb-1.0 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(SF_PUSH_SOURCES Source/Push2Surface.cpp Source/push2/Push2Display.cpp Source/push2/Push2Protocol.cpp)
+
 set(SF_FORMATS VST3 Standalone)
 if(APPLE)
     list(APPEND SF_FORMATS AU)
@@ -72,7 +87,8 @@ mbstudio_ui_add(SampleForge)
 target_sources(SampleForge PRIVATE
     Source/ControllerLeds.cpp
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    ${SF_PUSH_SOURCES})
 
 target_compile_definitions(SampleForge PUBLIC
     JUCE_WEB_BROWSER=0
@@ -89,6 +105,7 @@ target_link_libraries(SampleForge
         juce::juce_audio_utils
         juce::juce_audio_formats
         juce::juce_gui_extra
+        usb-1.0
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -96,14 +113,14 @@ target_link_libraries(SampleForge
 
 # Prova del processore senza interfaccia (caricamento, pad, MIDI, PANIC, export)
 juce_add_console_app(SampleForgePluginTest PRODUCT_NAME "sf_plugin_test")
-target_sources(SampleForgePluginTest PRIVATE tests/plugin_test.cpp Source/ControllerLeds.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(SampleForgePluginTest PRIVATE tests/plugin_test.cpp Source/ControllerLeds.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp ${SF_PUSH_SOURCES})
 mbstudio_ui_add(SampleForgePluginTest)
 target_compile_definitions(SampleForgePluginTest PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1
     JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Sample Forge")
 target_link_libraries(SampleForgePluginTest PRIVATE
     sf_engine juce::juce_audio_utils juce::juce_audio_formats juce::juce_audio_processors juce::juce_gui_extra
-    juce::juce_recommended_config_flags)
+    usb-1.0 juce::juce_recommended_config_flags)
 
 # Test della mappatura dei controller (nessun hardware richiesto)
 juce_add_console_app(sf_controller_test PRODUCT_NAME "sf_controller_test")

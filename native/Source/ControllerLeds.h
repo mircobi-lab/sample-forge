@@ -24,6 +24,10 @@ public:
         std::function<int()> currentBank;               // banco mostrato nell'interfaccia
         std::function<void (int pad)> padDown, padUp;   // pad premuti sul controller
         std::function<void (int bank)> selectBank;      // tasti banco premuti sul controller
+        // Push 2 come pannello completo (display, tasti, rotativi): se impostati, il Push passa di qui
+        std::function<void (bool connected)> pushConnected;            // thread dei messaggi
+        std::function<void (const juce::MidiMessage&)> pushMidi;       // thread MIDI
+        std::function<void()> pushTick;                                // thread dei messaggi, 25 Hz
     };
 
     explicit ControllerLeds (Host);
@@ -34,6 +38,8 @@ public:
     /** Nome del controller collegato ("" se nessuno). */
     juce::String getDeviceName() const { return deviceName; }
     Kind getKind() const { return kind; }
+    /** Manda un messaggio al controller collegato (thread dei messaggi). */
+    void send (const juce::MidiMessage& m) { if (out != nullptr) out->sendMessageNow (m); }
 
     /** True se questa nota e' appena arrivata da un controller che Sample Forge gestisce:
         il processore la salta, cosi' un pad non suona due volte (una dal controller, una dalla porta MIDI). */

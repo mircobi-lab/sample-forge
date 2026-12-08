@@ -7,6 +7,7 @@
 #include "Mvsep.h"
 #include "Engine/SampleForgeEngine.h"
 #include "ControllerLeds.h"
+#include "Push2Surface.h"
 
 class SampleForgeProcessor : public juce::AudioProcessor, private juce::Thread, private juce::AsyncUpdater
 {
@@ -35,7 +36,7 @@ public:
     void setStateInformation (const void*, int) override;
 
     // ---- comandi dall'interfaccia (thread dei messaggi)
-    void padDown (int pad);
+    void padDown (int pad, float velocity = 1.f);
     void padUp (int pad);
     void requestPanic() { panicRequested = true; }
     void playOriginal (double fromSeconds);   // < 0 ferma
@@ -61,6 +62,8 @@ public:
     bool hasSong() const { return songDuration > 0; }
     std::function<void()> onStateChanged;      // risultato nuovo, errore, fine export (thread dei messaggi)
     std::function<void (juce::String)> onToast;
+    std::function<void()> onRequestLoad;      // la finestra apre la scelta del file (impostato dall'editor)
+    std::atomic<float> masterGain { 1.f };    // volume generale (rotativo Master del Push)
 
     sf::Sampler sampler;
     sf::SeqData seq;                          // sequenza (salvata col progetto)
@@ -121,12 +124,13 @@ private:
     std::atomic<double> originalPos { -1.0 };
 
     // eventi dall'interfaccia al thread audio
-    struct Event { int type; int pad; };   // 0 down, 1 up
+    struct Event { int type; int pad; float vel; };   // 0 down, 1 up
     juce::AbstractFifo fifo { 256 };
     juce::SpinLock fifoWriteLock;          // scrivono interfaccia e porta MIDI del controller
     std::array<Event, 256> events;
     std::atomic<bool> panicRequested { false };
     double deviceRate = 44100;
+    std::unique_ptr<Push2Surface> push;     // distrutto dopo leds (che lo spegne)
     std::unique_ptr<ControllerLeds> leds;
     bool ledsWanted = true;
 

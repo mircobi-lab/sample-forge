@@ -67,6 +67,14 @@ SampleForgeProcessor::SampleForgeProcessor()
     h.padDown = [this] (int p) { padDown (p); };
     h.padUp = [this] (int p) { padUp (p); };
     h.selectBank = [this] (int b) { uiBank = b; };
+    push = std::make_unique<Push2Surface> (*this);
+    h.pushConnected = [this] (bool on)
+    {
+        if (on) push->attach ([this] (const juce::MidiMessage& m) { if (leds != nullptr) leds->send (m); });
+        else push->detach();
+    };
+    h.pushMidi = [this] (const juce::MidiMessage& m) { push->handleMidi (m); };
+    h.pushTick = [this] { push->tick(); };
     leds = std::make_unique<ControllerLeds> (std::move (h));
     if (juce::SystemStats::getEnvironmentVariable ("SF_NO_LEDS", {}).isNotEmpty()) ledsWanted = false;
     setControllerLeds (ledsWanted);
@@ -138,7 +146,7 @@ void SampleForgeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             for (int i = 0; i < cnt; ++i)
             {
                 const auto& e = events[(size_t) (start + i)];
-                if (e.type == 0) { sampler.noteOn (set, e.pad); seqEngine.record (seq, e.pad, 0); }
+                if (e.type == 0) { sampler.noteOn (set, e.pad, e.vel); seqEngine.record (seq, e.pad, 0); }
                 else sampler.noteOff (e.pad);
             }
         };
@@ -198,7 +206,8 @@ void SampleForgeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         originalPos = op;
     }
 
-    // limitatore morbido d'uscita
+    // volume generale (rotativo Master del Push), poi limitatore morbido d'uscita
+    if (const float mg = masterGain.load(); mg != 1.f) buffer.applyGain (mg);
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {
         auto* d = buffer.getWritePointer (ch);
@@ -207,19 +216,19 @@ void SampleForgeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 }
 
 // ---------------------------------------------------------------- interfaccia -> audio
-void SampleForgeProcessor::padDown (int pad)
+void SampleForgeProcessor::padDown (int pad, float velocity)
 {
     const juce::SpinLock::ScopedLockType sl (fifoWriteLock);
     const auto scope = fifo.write (1);
-    if (scope.blockSize1 > 0) events[(size_t) scope.startIndex1] = { 0, pad };
-    else if (scope.blockSize2 > 0) events[(size_t) scope.startIndex2] = { 0, pad };
+    if (scope.blockSize1 > 0) events[(size_t) scope.startIndex1] = { 0, pad, velocity };
+    else if (scope.blockSize2 > 0) events[(size_t) scope.startIndex2] = { 0, pad, velocity };
 }
 void SampleForgeProcessor::padUp (int pad)
 {
     const juce::SpinLock::ScopedLockType sl (fifoWriteLock);
     const auto scope = fifo.write (1);
-    if (scope.blockSize1 > 0) events[(size_t) scope.startIndex1] = { 1, pad };
-    else if (scope.blockSize2 > 0) events[(size_t) scope.startIndex2] = { 1, pad };
+    if (scope.blockSize1 > 0) events[(size_t) scope.startIndex1] = { 1, pad, 0.f };
+    else if (scope.blockSize2 > 0) events[(size_t) scope.startIndex2] = { 1, pad, 0.f };
 }
 void SampleForgeProcessor::playOriginal (double fromSeconds)
 {
